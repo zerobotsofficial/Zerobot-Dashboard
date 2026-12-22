@@ -1,12 +1,11 @@
 import { NextResponse } from "next/server";
 import {
-  countUserAccounts,
   createUserAccount,
   getDashboardSnapshot,
   getUserAccount,
   updateDashboardSnapshot,
 } from "@/lib/db";
-import type { EmployeeItem } from "@/lib/dashboard-data";
+import { isPermanentAdminEmail, type EmployeeItem } from "@/lib/dashboard-data";
 import { hashPassword } from "@/lib/password";
 
 export const runtime = "nodejs";
@@ -18,16 +17,12 @@ export async function POST(req: Request) {
       email?: string;
       password?: string;
       confirmPassword?: string;
-      title?: string;
-      department?: string;
     };
 
     const name = String(body.name ?? "").trim();
     const email = String(body.email ?? "").trim().toLowerCase();
     const password = String(body.password ?? "");
     const confirmPassword = String(body.confirmPassword ?? "");
-    const title = String(body.title ?? "Team Member").trim();
-    const department = String(body.department ?? "Robotics").trim();
 
     if (!name || !email || !email.includes("@")) {
       return NextResponse.json(
@@ -58,18 +53,10 @@ export async function POST(req: Request) {
       );
     }
 
-    const totalAccounts = await countUserAccounts();
     const snapshot = await getDashboardSnapshot();
     const existingEmployee = snapshot.employees.find(
       (e) => e.email.toLowerCase() === email
     );
-
-    if (existingEmployee?.verificationStatus === "suspended") {
-      return NextResponse.json(
-        { error: "This employee account is suspended. Contact your Admin." },
-        { status: 403 }
-      );
-    }
 
     const adminEmails = new Set(
       (process.env.ADMIN_EMAILS ?? "")
@@ -78,8 +65,15 @@ export async function POST(req: Request) {
         .filter(Boolean)
     );
 
-    // The very first registered user (or a configured ADMIN_EMAILS address) is auto-verified as Admin
-    const isFirstBootstrapAdmin = totalAccounts === 0 || adminEmails.has(email);
+    const isPermanentOrConfiguredAdmin =
+      isPermanentAdminEmail(email) || adminEmails.has(email);
+
+    if (existingEmployee?.verificationStatus === "suspended" && !isPermanentOrConfiguredAdmin) {
+      return NextResponse.json(
+        { error: "This employee account is suspended. Contact your Admin." },
+        { status: 403 }
+      );
+    }
 
     await createUserAccount({
       email,
@@ -91,31 +85,37 @@ export async function POST(req: Request) {
     let verificationStatus: EmployeeItem["verificationStatus"] = "pending";
 
     if (existingEmployee) {
-      verificationStatus = isFirstBootstrapAdmin ? "verified" : existingEmployee.verificationStatus;
+      verificationStatus = isPermanentOrConfiguredAdmin
+        ? "verified"
+        : existingEmployee.verificationStatus;
       const nextEmployees = snapshot.employees.map((e) =>
         e.id === existingEmployee.id
           ? {
               ...e,
               name,
-              role: isFirstBootstrapAdmin ? ("admin" as const) : e.role,
+              role: isPermanentOrConfiguredAdmin ? ("admin" as const) : e.role,
               verificationStatus,
             }
           : e
       );
       await updateDashboardSnapshot({ employees: nextEmployees });
     } else {
-      verificationStatus = isFirstBootstrapAdmin ? "verified" : "pending";
+      verificationStatus = isPermanentOrConfiguredAdmin ? "verified" : "pending";
+      const maxCodeNum = snapshot.employees.reduce((max, emp) => {
+        const match = emp.employeeCode.match(/^ZB-(\d+)$/i);
+        const num = match ? Number(match[1]) : 0;
+        return Number.isFinite(num) && num > max ? num : max;
+      }, 0);
+      const nextEmployeeCode = `ZB-${String(maxCodeNum + 1).padStart(3, "0")}`;
       const newEmployee: EmployeeItem = {
         id: `e-${Date.now()}`,
-        employeeCode: `ZB-${String(snapshot.employees.length + 1).padStart(3, "0")}`,
+        employeeCode: nextEmployeeCode,
         name,
         email,
         phone: "",
-        title: isFirstBootstrapAdmin ? "Administrator" : title,
-        role: isFirstBootstrapAdmin ? "admin" : "employee",
-        department: snapshot.teams.some((t) => t.name === department)
-          ? department
-          : snapshot.teams[0]?.name ?? "Robotics",
+        title: isPermanentOrConfiguredAdmin ? "Founder & Admin" : "Team Member",
+        role: isPermanentOrConfiguredAdmin ? "admin" : "employee",
+        department: snapshot.teams[0]?.name ?? "Unassigned",
         location: "HQ Lab",
         joinedDate: new Date().toISOString().slice(0, 10),
         verificationStatus,
@@ -135,7 +135,8 @@ export async function POST(req: Request) {
           ? "Admin account created! You can now sign in and link Google Authenticator."
           : "Registration submitted! An Admin must confirm your account and assign your Team Lead before you can sign in.",
     });
-  } catch {
+  } catch (err) {
+    console.error("[api/auth/register] error:", err);
     return NextResponse.json(
       { error: "Unable to complete registration. Please try again." },
       { status: 500 }

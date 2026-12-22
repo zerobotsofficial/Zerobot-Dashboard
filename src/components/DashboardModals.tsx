@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Modal from "@/components/Modal";
 import {
   formatShortDate,
+  isPermanentAdminEmail,
   parseTaskDate,
   type AnnouncementItem,
   type DepartmentName,
@@ -108,6 +109,9 @@ export function AssignTaskModal({
               onChange={(e) => setSelectedTeam(e.target.value)}
               required
             >
+              {visibleTeams.length === 0 && (
+                <option value={selectedTeam || "Unassigned"}>{selectedTeam || "Unassigned"}</option>
+              )}
               {visibleTeams.map((t) => (
                 <option key={t.id} value={t.name}>
                   {t.name}
@@ -231,6 +235,9 @@ export function EditTaskModal({
           <label className="form-group">
             <span>Team</span>
             <select className="input-field" name="team" defaultValue={task.team}>
+              {visibleTeams.length === 0 && (
+                <option value={task.team || "Unassigned"}>{task.team || "Unassigned"}</option>
+              )}
               {visibleTeams.map((t) => (
                 <option key={t.id} value={t.name}>
                   {t.name}
@@ -320,7 +327,7 @@ export function NewProjectModal({
             id: `p-${Date.now()}`,
             name: String(fd.get("name") || "").trim(),
             owner: String(fd.get("owner") || userName).trim(),
-            department: String(fd.get("department") || teams[0]?.name || "Robotics"),
+            department: String(fd.get("department") || teams[0]?.name || "General"),
             status: fd.get("status") as ProjectItem["status"],
             progress: Number(fd.get("progress") || 0),
             targetDate: toDisplayDate(String(fd.get("targetDate") || "")),
@@ -338,7 +345,8 @@ export function NewProjectModal({
         <div className="form-grid-two">
           <label className="form-group">
             <span>Department</span>
-            <select className="input-field" name="department" defaultValue={teams[0]?.name ?? "Robotics"}>
+            <select className="input-field" name="department" defaultValue={teams[0]?.name ?? "General"}>
+              {teams.length === 0 && <option value="General">General</option>}
               {teams.map((t) => (
                 <option key={t.id} value={t.name}>
                   {t.name}
@@ -440,7 +448,7 @@ export function NewEmployeeModal({
   teams: TeamItem[];
   teamLeads: EmployeeItem[];
   onClose: () => void;
-  onCreate: (emp: EmployeeItem) => void;
+  onCreate: (emp: EmployeeItem, password: string) => void;
 }) {
   return (
     <Modal title="Add ZEROBOTS Employee Account" onClose={onClose}>
@@ -450,21 +458,26 @@ export function NewEmployeeModal({
           e.preventDefault();
           const fd = new FormData(e.currentTarget);
           const reportsToRaw = String(fd.get("reportsTo") || "");
-          onCreate({
-            id: `e-${Date.now()}`,
-            employeeCode: String(fd.get("employeeCode") || `ZB-0${employeeCount + 1}`).trim(),
-            name: String(fd.get("name") || "").trim(),
-            email: String(fd.get("email") || "").trim().toLowerCase(),
-            phone: String(fd.get("phone") || "").trim(),
-            title: String(fd.get("title") || "Robotics Engineer").trim(),
-            department: String(fd.get("department") || teams[0]?.name || "Robotics"),
-            role: fd.get("role") as EmployeeItem["role"],
-            location: String(fd.get("location") || "HQ Lab").trim(),
-            joinedDate: new Date().toISOString().slice(0, 10),
-            verificationStatus: fd.get("verificationStatus") as VerificationStatus,
-            twoFactorEnforced: true,
-            reportsTo: reportsToRaw || null,
-          });
+          onCreate(
+            {
+              id: `e-${Date.now()}`,
+              employeeCode: String(
+                fd.get("employeeCode") || `ZB-${String(employeeCount + 1).padStart(3, "0")}`
+              ).trim(),
+              name: String(fd.get("name") || "").trim(),
+              email: String(fd.get("email") || "").trim().toLowerCase(),
+              phone: String(fd.get("phone") || "").trim(),
+              title: String(fd.get("title") || "Team Member").trim(),
+              department: String(fd.get("department") || teams[0]?.name || "Unassigned"),
+              role: fd.get("role") as EmployeeItem["role"],
+              location: String(fd.get("location") || "HQ Lab").trim(),
+              joinedDate: new Date().toISOString().slice(0, 10),
+              verificationStatus: fd.get("verificationStatus") as VerificationStatus,
+              twoFactorEnforced: true,
+              reportsTo: reportsToRaw || null,
+            },
+            String(fd.get("password") || "")
+          );
         }}
       >
         <div className="form-grid-two">
@@ -473,11 +486,11 @@ export function NewEmployeeModal({
             <input className="input-field" name="name" placeholder="e.g. Riya Sharma" required />
           </label>
           <label className="form-group">
-            <span>Employee ID</span>
+            <span>Employee / User ID</span>
             <input
               className="input-field"
               name="employeeCode"
-              defaultValue={`ZB-0${employeeCount + 1}`}
+              defaultValue={`ZB-${String(employeeCount + 1).padStart(3, "0")}`}
               required
             />
           </label>
@@ -492,20 +505,34 @@ export function NewEmployeeModal({
             <input className="input-field" name="phone" placeholder="+1 (415) 555-0199" />
           </label>
         </div>
-        <label className="form-group">
-          <span>Work Email</span>
-          <input
-            className="input-field"
-            type="email"
-            name="email"
-            placeholder={`member@${allowedDomain}`}
-            required
-          />
-        </label>
+        <div className="form-grid-two">
+          <label className="form-group">
+            <span>Work Email</span>
+            <input
+              className="input-field"
+              type="email"
+              name="email"
+              placeholder={`member@${allowedDomain}`}
+              required
+            />
+          </label>
+          <label className="form-group">
+            <span>Initial Login Password</span>
+            <input
+              className="input-field"
+              type="password"
+              name="password"
+              minLength={8}
+              placeholder="Minimum 8 characters"
+              required
+            />
+          </label>
+        </div>
         <div className="form-grid-two">
           <label className="form-group">
             <span>Department / Team</span>
-            <select className="input-field" name="department" defaultValue={teams[0]?.name ?? "Robotics"}>
+            <select className="input-field" name="department" defaultValue={teams[0]?.name ?? "Unassigned"}>
+              {teams.length === 0 && <option value="Unassigned">No Team (Unassigned)</option>}
               {teams.map((t) => (
                 <option key={t.id} value={t.name}>
                   {t.name}
@@ -601,14 +628,19 @@ export function EditEmployeeModal({
           onSubmit={(e) => {
             e.preventDefault();
             const fd = new FormData(e.currentTarget);
+            const permanentAdmin = isPermanentAdminEmail(employee.email);
             onSave({
               title: String(fd.get("title") || "").trim(),
               phone: String(fd.get("phone") || "").trim(),
               location: String(fd.get("location") || "").trim(),
               department: String(fd.get("department") || employee.department),
-              role: fd.get("role") as EmployeeItem["role"],
+              role: permanentAdmin
+                ? "admin"
+                : (fd.get("role") as EmployeeItem["role"]),
               reportsTo: String(fd.get("reportsTo") || "") || null,
-              verificationStatus: fd.get("verificationStatus") as VerificationStatus,
+              verificationStatus: permanentAdmin
+                ? "verified"
+                : (fd.get("verificationStatus") as VerificationStatus),
               twoFactorEnforced: fd.get("twoFactorEnforced") === "true",
             });
           }}
@@ -624,6 +656,9 @@ export function EditEmployeeModal({
             <label className="form-group">
               <span>Department / Team</span>
               <select className="input-field" name="department" defaultValue={employee.department}>
+                {(teams.length === 0 || employee.department === "Unassigned") && (
+                  <option value="Unassigned">No Team (Unassigned)</option>
+                )}
                 {teams.map((t) => (
                   <option key={t.id} value={t.name}>
                     {t.name}
@@ -645,7 +680,12 @@ export function EditEmployeeModal({
           <div className="form-grid-two">
             <label className="form-group">
               <span>Account Role</span>
-              <select className="input-field" name="role" defaultValue={employee.role}>
+              <select
+                className="input-field"
+                name="role"
+                defaultValue={isPermanentAdminEmail(employee.email) ? "admin" : employee.role}
+                disabled={isPermanentAdminEmail(employee.email)}
+              >
                 <option value="employee">Employee</option>
                 <option value="manager">Team Lead (Manager)</option>
                 <option value="admin">Admin</option>
@@ -682,7 +722,10 @@ export function EditEmployeeModal({
               <select
                 className="input-field"
                 name="verificationStatus"
-                defaultValue={employee.verificationStatus}
+                defaultValue={
+                  isPermanentAdminEmail(employee.email) ? "verified" : employee.verificationStatus
+                }
+                disabled={isPermanentAdminEmail(employee.email)}
               >
                 <option value="pending">Pending Verification</option>
                 <option value="verified">Verified</option>

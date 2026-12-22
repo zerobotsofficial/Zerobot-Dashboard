@@ -46,7 +46,13 @@ export default function TeamTasksAccordion({
 
   return (
     <div className="team-groups-list">
-      {teams.map((teamObj) => {
+      {teams.length === 0 ? (
+        <div className="org-empty">
+          No teams created yet.{" "}
+          {canManage ? "Create a team in Admin Console or assign tasks directly once ready." : ""}
+        </div>
+      ) : (
+        teams.map((teamObj) => {
         const team = teamObj.name;
         const teamTasks = tasks.filter((t) => {
           const taskTeam = t.team ?? employeeById.get(t.assigneeId)?.department ?? teams[0]?.name;
@@ -197,7 +203,8 @@ export default function TeamTasksAccordion({
             )}
           </div>
         );
-      })}
+      })
+      )}
     </div>
   );
 }

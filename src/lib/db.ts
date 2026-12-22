@@ -8,6 +8,7 @@ import {
   EMPLOYEES,
   INITIAL_TASKS,
   INITIAL_TEAMS,
+  isPermanentAdminEmail,
   PROJECTS,
   type AnnouncementItem,
   type EmployeeItem,
@@ -72,6 +73,57 @@ function getFirestoreDb(): Firestore {
   return db;
 }
 
+const LEGACY_DEMO_EMPLOYEE_EMAILS = new Set([
+  "alex@zerobots.com",
+  "sam@zerobots.com",
+  "jordan@zerobots.com",
+  "maya@zerobots.com",
+  "liam@zerobots.com",
+  "priya@zerobots.com",
+  "noah@zerobots.com",
+  "riya@zerobots.com",
+  "devon@zerobots.com",
+]);
+const LEGACY_DEMO_PROJECT_IDS = new Set(["p1", "p2", "p3", "p4", "p5"]);
+const LEGACY_DEMO_ANNOUNCEMENT_IDS = new Set(["a1", "a2", "a3"]);
+const LEGACY_DEMO_TASK_IDS = new Set(["t1", "t2", "t3", "t4"]);
+
+const LEGACY_DEMO_TEAM_IDS = new Set([
+  "team-robotics",
+  "team-engineering",
+  "team-operations",
+]);
+
+function stripLegacyDemoFromSnapshot(snapshot: DashboardSnapshot): DashboardSnapshot {
+  const removedEmployeeIds = new Set(
+    snapshot.employees
+      .filter((e) => LEGACY_DEMO_EMPLOYEE_EMAILS.has(e.email.toLowerCase()))
+      .map((e) => e.id)
+  );
+  const employees = snapshot.employees.filter(
+    (e) => !LEGACY_DEMO_EMPLOYEE_EMAILS.has(e.email.toLowerCase())
+  );
+  const projects = snapshot.projects.filter((p) => !LEGACY_DEMO_PROJECT_IDS.has(p.id));
+  const announcements = snapshot.announcements.filter(
+    (a) => !LEGACY_DEMO_ANNOUNCEMENT_IDS.has(a.id)
+  );
+  const tasks = snapshot.tasks.filter(
+    (t) => !LEGACY_DEMO_TASK_IDS.has(t.id) && !removedEmployeeIds.has(t.assigneeId)
+  );
+  const teams = snapshot.teams
+    .map((team) =>
+      team.leadId && removedEmployeeIds.has(team.leadId) ? { ...team, leadId: null } : team
+    )
+    .filter((team) => {
+      if (!LEGACY_DEMO_TEAM_IDS.has(team.id) || team.leadId) return true;
+      const hasMembers = employees.some((e) => e.department === team.name);
+      const hasTasks = tasks.some((t) => t.team === team.name);
+      const hasProjects = projects.some((p) => p.department === team.name);
+      return hasMembers || hasTasks || hasProjects;
+    });
+  return { ...snapshot, projects, announcements, employees, tasks, teams };
+}
+
 async function ensureFirestoreSeeded(db: Firestore): Promise<void> {
   const col = db.collection("zerobots_dashboard");
   const defaults = getDefaultSnapshot();
@@ -97,7 +149,10 @@ async function getSnapshotFirestore(): Promise<DashboardSnapshot> {
   const col = db.collection("zerobots_dashboard");
   const defaults = getDefaultSnapshot();
   const keys = Object.keys(defaults) as Array<keyof DashboardSnapshot>;
-  const docs = await Promise.all(keys.map((k) => col.doc(k).get()));
+  const docs = await Promise.all([
+    ...keys.map((k) => col.doc(k).get()),
+    col.doc("_legacy_demo_cleaned_v2").get(),
+  ]);
 
   const result: DashboardSnapshot = { ...defaults };
   keys.forEach((key, idx) => {
@@ -106,7 +161,30 @@ async function getSnapshotFirestore(): Promise<DashboardSnapshot> {
       (result as unknown as Record<string, unknown>)[key] = data.value;
     }
   });
+
+  const alreadyCleaned = Boolean(docs[keys.length]?.exists);
+  if (!alreadyCleaned) {
+    const cleaned = stripLegacyDemoFromSnapshot(result);
+    const batch = db.batch();
+    batch.set(col.doc("projects"), { value: cleaned.projects });
+    batch.set(col.doc("announcements"), { value: cleaned.announcements });
+    batch.set(col.doc("employees"), { value: cleaned.employees });
+    batch.set(col.doc("tasks"), { value: cleaned.tasks });
+    batch.set(col.doc("teams"), { value: cleaned.teams });
+    batch.set(col.doc("_legacy_demo_cleaned_v2"), { cleanedAt: new Date().toISOString() });
+    await batch.commit();
+    return cleaned;
+  }
+
   return result;
+}
+
+function enforcePermanentAdmins(employees: EmployeeItem[]): EmployeeItem[] {
+  return employees.map((emp) =>
+    isPermanentAdminEmail(emp.email)
+      ? { ...emp, role: "admin", verificationStatus: "verified" }
+      : emp
+  );
 }
 
 async function updateSnapshotFirestore(
@@ -116,8 +194,12 @@ async function updateSnapshotFirestore(
   const col = db.collection("zerobots_dashboard");
   const batch = db.batch();
   let hasWrites = false;
-  for (const [key, value] of Object.entries(patch)) {
-    if (value !== undefined) {
+  for (const [key, rawValue] of Object.entries(patch)) {
+    if (rawValue !== undefined) {
+      const value =
+        key === "employees"
+          ? enforcePermanentAdmins(rawValue as EmployeeItem[])
+          : rawValue;
       batch.set(col.doc(key), { value });
       hasWrites = true;
     }
@@ -205,7 +287,7 @@ export async function getDashboardSnapshot(): Promise<DashboardSnapshot> {
   }
   const db = getSqliteDb();
   const defaults = getDefaultSnapshot();
-  return {
+  const snapshot: DashboardSnapshot = {
     projects: readSqliteKey(db, "projects", defaults.projects),
     announcements: readSqliteKey(db, "announcements", defaults.announcements),
     employees: readSqliteKey(db, "employees", defaults.employees),
@@ -214,16 +296,36 @@ export async function getDashboardSnapshot(): Promise<DashboardSnapshot> {
     policy: readSqliteKey(db, "policy", defaults.policy),
     acksByEmail: readSqliteKey(db, "acksByEmail", defaults.acksByEmail),
   };
+
+  const cleanedFlag = db
+    .prepare("SELECT value FROM dashboard_state WHERE key = ?")
+    .get("_legacy_demo_cleaned_v2") as { value?: string } | undefined;
+  if (!cleanedFlag?.value) {
+    const cleaned = stripLegacyDemoFromSnapshot(snapshot);
+    writeSqliteKey(db, "projects", cleaned.projects);
+    writeSqliteKey(db, "announcements", cleaned.announcements);
+    writeSqliteKey(db, "employees", cleaned.employees);
+    writeSqliteKey(db, "tasks", cleaned.tasks);
+    writeSqliteKey(db, "teams", cleaned.teams);
+    writeSqliteKey(db, "_legacy_demo_cleaned_v2", true);
+    return cleaned;
+  }
+
+  return snapshot;
 }
 
 export async function updateDashboardSnapshot(
   patch: Partial<DashboardSnapshot>
 ): Promise<DashboardSnapshot> {
+  const normalizedPatch: Partial<DashboardSnapshot> = {
+    ...patch,
+    ...(patch.employees ? { employees: enforcePermanentAdmins(patch.employees) } : {}),
+  };
   if (shouldUseFirestore()) {
-    return updateSnapshotFirestore(patch);
+    return updateSnapshotFirestore(normalizedPatch);
   }
   const db = getSqliteDb();
-  for (const [key, value] of Object.entries(patch)) {
+  for (const [key, value] of Object.entries(normalizedPatch)) {
     if (value !== undefined) {
       writeSqliteKey(db, key, value);
     }

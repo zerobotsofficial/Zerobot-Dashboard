@@ -3,6 +3,7 @@ import Credentials from "next-auth/providers/credentials";
 import Google from "next-auth/providers/google";
 import MicrosoftEntraID from "next-auth/providers/microsoft-entra-id";
 import { authConfig } from "@/auth.config";
+import { isPermanentAdminEmail } from "@/lib/dashboard-data";
 import { getDashboardSnapshot, getUserAccount } from "@/lib/db";
 import { verifyPassword } from "@/lib/password";
 import type { EmployeeRole } from "@/types/next-auth";
@@ -26,16 +27,22 @@ function parseEmailList(raw: string | undefined): Set<string> {
 
 function resolveFallbackRole(email?: string | null): EmployeeRole {
   const normalized = email?.trim().toLowerCase() ?? "";
-  if (parseEmailList(process.env.ADMIN_EMAILS).has(normalized)) return "admin";
+  if (isPermanentAdminEmail(normalized) || parseEmailList(process.env.ADMIN_EMAILS).has(normalized)) {
+    return "admin";
+  }
   if (parseEmailList(process.env.MANAGER_EMAILS).has(normalized)) return "manager";
   return "employee";
 }
 
 function isAllowedCompanyEmail(email?: string | null): boolean {
+  const normalized = email?.trim().toLowerCase() ?? "";
+  if (!normalized) return false;
+  if (isPermanentAdminEmail(normalized) || parseEmailList(process.env.ADMIN_EMAILS).has(normalized)) {
+    return true;
+  }
   const allowedDomain = process.env.ALLOWED_EMAIL_DOMAIN?.trim().toLowerCase();
   if (!allowedDomain) return true;
-  if (!email) return false;
-  return email.trim().toLowerCase().endsWith(`@${allowedDomain}`);
+  return normalized.endsWith(`@${allowedDomain}`);
 }
 
 const providers: NextAuthConfig["providers"] = [];
@@ -70,36 +77,51 @@ providers.push(
     id: "credentials",
     name: "Email & Password",
     credentials: {
-      email: { label: "Work Email", type: "email" },
+      email: { label: "Work Email or User ID", type: "text" },
       password: { label: "Password", type: "password" },
     },
     async authorize(credentials) {
-      const email =
-        typeof credentials?.email === "string" ? credentials.email.trim().toLowerCase() : "";
+      const identifier =
+        typeof credentials?.email === "string" ? credentials.email.trim() : "";
       const password = typeof credentials?.password === "string" ? credentials.password : "";
-      if (!email || !password) return null;
+      if (!identifier || !password) return null;
+
+      const snapshot = await getDashboardSnapshot();
+      let email = identifier.toLowerCase();
+      let employee = snapshot.employees.find((e) => e.email.toLowerCase() === email);
+
+      if (!identifier.includes("@")) {
+        employee = snapshot.employees.find(
+          (e) => e.employeeCode.trim().toLowerCase() === identifier.toLowerCase()
+        );
+        if (!employee) {
+          return null;
+        }
+        email = employee.email.trim().toLowerCase();
+      }
 
       const account = await getUserAccount(email);
       if (!account || !verifyPassword(password, account.passwordHash)) {
         return null;
       }
 
-      const snapshot = await getDashboardSnapshot();
-      const employee = snapshot.employees.find((e) => e.email.toLowerCase() === email);
+      const permanentAdmin = isPermanentAdminEmail(email);
 
-      if (employee?.verificationStatus === "suspended") {
-        throw new SuspendedAccountError();
-      }
-      if (!employee || employee.verificationStatus === "pending") {
-        throw new PendingApprovalError();
+      if (!permanentAdmin) {
+        if (employee?.verificationStatus === "suspended") {
+          throw new SuspendedAccountError();
+        }
+        if (!employee || employee.verificationStatus === "pending") {
+          throw new PendingApprovalError();
+        }
       }
 
       return {
-        id: employee.id,
+        id: employee?.id ?? email,
         email,
-        name: employee.name || account.name,
-        role: employee.role,
-        department: employee.department,
+        name: employee?.name || account.name,
+        role: permanentAdmin ? "admin" : employee!.role,
+        department: employee?.department ?? snapshot.teams[0]?.name ?? "Unassigned",
       };
     },
   })
@@ -130,8 +152,12 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
     async jwt({ token, user }) {
       if (user) {
         const customUser = user as { role?: EmployeeRole; department?: string };
-        token.role = customUser.role ?? resolveFallbackRole(user.email);
-        token.department = customUser.department ?? "Robotics";
+        token.role = isPermanentAdminEmail(user.email)
+          ? "admin"
+          : customUser.role ?? resolveFallbackRole(user.email);
+        token.department = customUser.department ?? "Unassigned";
+      } else if (isPermanentAdminEmail(token.email)) {
+        token.role = "admin";
       } else if (!token.role) {
         token.role = resolveFallbackRole(token.email);
       }
@@ -139,8 +165,10 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
     },
     async session({ session, token }) {
       if (session.user) {
-        session.user.role = (token.role as EmployeeRole) ?? "employee";
-        session.user.department = (token.department as string) ?? "Robotics";
+        session.user.role = isPermanentAdminEmail(session.user.email)
+          ? "admin"
+          : (token.role as EmployeeRole) ?? "employee";
+        session.user.department = (token.department as string) ?? "Unassigned";
       }
       return session;
     },

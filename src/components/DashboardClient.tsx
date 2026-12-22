@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import AdminConsole from "@/components/AdminConsole";
 import {
@@ -49,18 +49,14 @@ interface DashboardClientProps {
   allowedDomain: string;
   initialSnapshot: DashboardSnapshot;
   enrolledTotpEmails: string[];
-  velocityByDept: Record<string, number[]>;
   onSignOut: () => Promise<void>;
 }
-
-const WEEK_LABELS = ["W1", "W2", "W3", "W4", "W5", "W6"];
 
 export default function DashboardClient({
   user,
   allowedDomain,
   initialSnapshot,
   enrolledTotpEmails: initialEnrolledEmails,
-  velocityByDept,
   onSignOut,
 }: DashboardClientProps) {
   const router = useRouter();
@@ -98,7 +94,9 @@ export default function DashboardClient({
   const [showNewAnnouncementModal, setShowNewAnnouncementModal] = useState(false);
   const [showNewEmployeeModal, setShowNewEmployeeModal] = useState(false);
   const [taskModalAssigneeId, setTaskModalAssigneeId] = useState<string | null>(null);
-  const [taskModalTeam, setTaskModalTeam] = useState<DepartmentName>("Robotics");
+  const [taskModalTeam, setTaskModalTeam] = useState<DepartmentName>(
+    initialSnapshot.teams[0]?.name ?? "Unassigned"
+  );
   const [editingTask, setEditingTask] = useState<TaskItem | null>(null);
   const [editingEmployee, setEditingEmployee] = useState<EmployeeItem | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -132,8 +130,21 @@ export default function DashboardClient({
     setTeams(snap.teams);
     setPolicy(snap.policy);
     setAcksByEmail(snap.acksByEmail ?? {});
-    notify("Synced latest company data");
   };
+
+  useEffect(() => {
+    const handleFocus = () => {
+      void refreshFromServer();
+    };
+    window.addEventListener("focus", handleFocus);
+    const intervalId = window.setInterval(() => {
+      void refreshFromServer();
+    }, 8000);
+    return () => {
+      window.removeEventListener("focus", handleFocus);
+      window.clearInterval(intervalId);
+    };
+  }, []);
 
   const canManage = user.role === "admin" || user.role === "manager";
   const isAdmin = user.role === "admin";
@@ -304,15 +315,31 @@ export default function DashboardClient({
 
   const chartBars = useMemo(() => {
     if (chartMetric === "velocity") {
-      const values = velocityByDept[deptFilter] ?? velocityByDept.all;
-      return values.map((value, idx) => ({ label: WEEK_LABELS[idx], value, unit: "tasks" }));
+      if (deptFilter !== "all") {
+        const teamTasks = tasks.filter((t) => {
+          const teamName = t.team ?? employeeById.get(t.assigneeId)?.department;
+          return teamName === deptFilter;
+        });
+        return (["To Do", "In Progress", "Done"] as const).map((status) => ({
+          label: status,
+          value: teamTasks.filter((t) => t.status === status).length,
+          unit: "tasks",
+        }));
+      }
+      return teams.map((t) => {
+        const doneCount = tasks.filter((task) => {
+          const teamName = task.team ?? employeeById.get(task.assigneeId)?.department;
+          return teamName === t.name && task.status === "Done";
+        }).length;
+        return { label: t.name, value: doneCount, unit: "done" };
+      });
     }
     return teams.map((t) => {
       const list = projects.filter((p) => p.department === t.name);
       const avg = list.length ? Math.round(list.reduce((s, p) => s + p.progress, 0) / list.length) : 0;
       return { label: t.name, value: avg, unit: "%" };
     });
-  }, [chartMetric, deptFilter, projects, teams, velocityByDept]);
+  }, [chartMetric, deptFilter, projects, teams, tasks, employeeById]);
 
   const maxChartValue = Math.max(...chartBars.map((b) => b.value), 1);
 
@@ -402,25 +429,6 @@ export default function DashboardClient({
     router.refresh();
   };
 
-  const handleResetDemo = async () => {
-    const res = await fetch("/api/dashboard", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ reset: true }),
-    });
-    if (res.ok) {
-      const snap = (await res.json()) as DashboardSnapshot;
-      setProjects(snap.projects);
-      setAnnouncements(snap.announcements);
-      setEmployees(snap.employees);
-      setTasks(snap.tasks);
-      setTeams(snap.teams);
-      setPolicy(snap.policy);
-      setAcksByEmail(snap.acksByEmail ?? {});
-      notify("Shared database reset to defaults");
-    }
-  };
-
   const exportCsv = () => {
     const headers = ["Task", "Assignee", "Assigned By", "Priority", "Status", "Due Date"];
     const rows = [
@@ -452,7 +460,7 @@ export default function DashboardClient({
 
     const validTarget = assignee && canAssignTo(assignee) ? assignee : undefined;
     const resolvedTeam =
-      team ?? validTarget?.department ?? assignableEmployees[0]?.department ?? "Robotics";
+      team ?? validTarget?.department ?? assignableEmployees[0]?.department ?? "Unassigned";
     const fallbackTarget =
       validTarget ??
       assignableEmployees.find((e) => e.department === resolvedTeam) ??
@@ -547,11 +555,6 @@ export default function DashboardClient({
           <button type="button" className="btn btn-secondary btn-sm" onClick={handleSetupAuthenticator}>
             {user.totpEnrolled ? "Re-link Google Auth" : "Link Google Authenticator"}
           </button>
-          {isAdmin && (
-            <button type="button" className="btn btn-secondary btn-sm" onClick={handleResetDemo}>
-              Reset Demo Data
-            </button>
-          )}
         </div>
       </aside>
 
@@ -793,12 +796,12 @@ export default function DashboardClient({
                   <div className="card-header">
                     <div>
                       <h2>
-                        {chartMetric === "velocity" ? "Department Velocity" : "Live Department Progress"}
+                        {chartMetric === "velocity" ? "Team Task Completion" : "Live Project Progress"}
                       </h2>
                       <p className="card-sub">
                         {chartMetric === "velocity"
-                          ? "Click any bar to inspect weekly milestones"
-                          : "Computed live from active initiatives"}
+                          ? "Computed live from completed team tasks"
+                          : "Computed live from active projects"}
                       </p>
                     </div>
                     <div className="chart-controls">
@@ -811,7 +814,7 @@ export default function DashboardClient({
                             setSelectedWeekIdx(null);
                           }}
                         >
-                          Velocity
+                          Tasks
                         </button>
                         <button
                           type="button"
@@ -821,7 +824,7 @@ export default function DashboardClient({
                             setSelectedWeekIdx(null);
                           }}
                         >
-                          Live %
+                          Project %
                         </button>
                       </div>
                       {chartMetric === "velocity" && (
@@ -842,35 +845,43 @@ export default function DashboardClient({
                     </div>
                   </div>
 
-                  <div className="chart-wrap">
-                    {chartBars.map((bar, idx) => (
-                      <div
-                        key={bar.label}
-                        className={`bar-col ${selectedWeekIdx === idx ? "selected" : ""}`}
-                        onClick={() => setSelectedWeekIdx(selectedWeekIdx === idx ? null : idx)}
-                        title={`${bar.label}: ${bar.value} ${bar.unit}`}
-                      >
-                        <span className="bar-val">
-                          {bar.value}
-                          {bar.unit === "%" ? "%" : ""}
-                        </span>
-                        <div
-                          className="bar"
-                          style={{
-                            height: `${Math.max(8, Math.round((bar.value / maxChartValue) * 100))}%`,
-                          }}
-                        />
-                        <span className="bar-label">{bar.label}</span>
+                  {chartBars.length === 0 ? (
+                    <div className="org-empty">
+                      No teams created yet. Create a team in Admin Console to view team metrics.
+                    </div>
+                  ) : (
+                    <>
+                      <div className="chart-wrap">
+                        {chartBars.map((bar, idx) => (
+                          <div
+                            key={bar.label}
+                            className={`bar-col ${selectedWeekIdx === idx ? "selected" : ""}`}
+                            onClick={() => setSelectedWeekIdx(selectedWeekIdx === idx ? null : idx)}
+                            title={`${bar.label}: ${bar.value} ${bar.unit}`}
+                          >
+                            <span className="bar-val">
+                              {bar.value}
+                              {bar.unit === "%" ? "%" : ""}
+                            </span>
+                            <div
+                              className="bar"
+                              style={{
+                                height: `${Math.max(8, Math.round((bar.value / maxChartValue) * 100))}%`,
+                              }}
+                            />
+                            <span className="bar-label">{bar.label}</span>
+                          </div>
+                        ))}
                       </div>
-                    ))}
-                  </div>
-                  <div className="chart-footnote">
-                    <span>
-                      {selectedWeekIdx !== null && chartBars[selectedWeekIdx]
-                        ? `Selected ${chartBars[selectedWeekIdx].label}: ${chartBars[selectedWeekIdx].value} ${chartBars[selectedWeekIdx].unit}`
-                        : "Tip: Click any bar or toggle Velocity / Live %"}
-                    </span>
-                  </div>
+                      <div className="chart-footnote">
+                        <span>
+                          {selectedWeekIdx !== null && chartBars[selectedWeekIdx]
+                            ? `Selected ${chartBars[selectedWeekIdx].label}: ${chartBars[selectedWeekIdx].value} ${chartBars[selectedWeekIdx].unit}`
+                            : "Tip: Click any bar or toggle Tasks / Project %"}
+                        </span>
+                      </div>
+                    </>
+                  )}
                 </article>
               </section>
             </>
@@ -1044,43 +1055,50 @@ export default function DashboardClient({
                   </button>
                 )}
               </div>
-              <ul className="announcement-list">
-                {filteredAnnouncements.map((item) => {
-                  const isAcked = ackedIds.includes(item.id);
-                  return (
-                    <li key={item.id} className="announcement-item">
-                      <div className="announcement-head">
-                        <h3>{item.title}</h3>
-                        <span className="card-sub">{item.date}</span>
-                      </div>
-                      <p>{item.body}</p>
-                      <div className="announcement-actions">
-                        <button
-                          type="button"
-                          className={`btn btn-sm ${isAcked ? "btn-primary" : "btn-secondary"}`}
-                          onClick={() => handleToggleAck(item.id)}
-                        >
-                          {isAcked ? "✓ Acknowledged" : "Acknowledge"}
-                        </button>
-                        {canManage && (
+              {filteredAnnouncements.length === 0 ? (
+                <div className="org-empty">
+                  No announcements posted yet.
+                  {canManage ? " Click \"+ Post Update\" to publish an announcement." : ""}
+                </div>
+              ) : (
+                <ul className="announcement-list">
+                  {filteredAnnouncements.map((item) => {
+                    const isAcked = ackedIds.includes(item.id);
+                    return (
+                      <li key={item.id} className="announcement-item">
+                        <div className="announcement-head">
+                          <h3>{item.title}</h3>
+                          <span className="card-sub">{item.date}</span>
+                        </div>
+                        <p>{item.body}</p>
+                        <div className="announcement-actions">
                           <button
                             type="button"
-                            className="btn btn-danger btn-sm"
-                            onClick={() => {
-                              const nextAnnouncements = announcements.filter((a) => a.id !== item.id);
-                              setAnnouncements(nextAnnouncements);
-                              persistPatch({ announcements: nextAnnouncements });
-                              notify("Announcement removed");
-                            }}
+                            className={`btn btn-sm ${isAcked ? "btn-primary" : "btn-secondary"}`}
+                            onClick={() => handleToggleAck(item.id)}
                           >
-                            Remove
+                            {isAcked ? "✓ Acknowledged" : "Acknowledge"}
                           </button>
-                        )}
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
+                          {canManage && (
+                            <button
+                              type="button"
+                              className="btn btn-danger btn-sm"
+                              onClick={() => {
+                                const nextAnnouncements = announcements.filter((a) => a.id !== item.id);
+                                setAnnouncements(nextAnnouncements);
+                                persistPatch({ announcements: nextAnnouncements });
+                                notify("Announcement removed");
+                              }}
+                            >
+                              Remove
+                            </button>
+                          )}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
             </section>
           )}
 
@@ -1092,6 +1110,7 @@ export default function DashboardClient({
               enrolledTotpEmails={enrolledTotpEmails}
               allowedDomain={allowedDomain}
               policy={policy}
+              onRefresh={() => void refreshFromServer()}
               onCreateTeam={(newTeam) => {
                 if (teams.some((t) => t.name.toLowerCase() === newTeam.name.toLowerCase())) {
                   notify(`Team "${newTeam.name}" already exists`);
@@ -1246,12 +1265,26 @@ export default function DashboardClient({
           teams={teams}
           teamLeads={teamLeads}
           onClose={() => setShowNewEmployeeModal(false)}
-          onCreate={(emp) => {
-            const nextEmployees = [...employees, emp];
-            setEmployees(nextEmployees);
-            persistPatch({ employees: nextEmployees });
+          onCreate={async (emp, password) => {
+            const res = await fetch("/api/dashboard", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ employee: emp, password }),
+            });
+            const data = (await res.json().catch(() => ({}))) as DashboardSnapshot & {
+              error?: string;
+            };
+            if (!res.ok) {
+              notify(data.error ?? "Failed to create employee account");
+              return;
+            }
+            if (Array.isArray(data.employees)) {
+              setEmployees(data.employees);
+            } else {
+              setEmployees([...employees, emp]);
+            }
             setShowNewEmployeeModal(false);
-            notify(`Added ${emp.name} (${emp.verificationStatus})`);
+            notify(`Added ${emp.name} (${emp.employeeCode} • ${emp.verificationStatus})`);
           }}
         />
       )}

@@ -1,11 +1,12 @@
 "use client";
 
 import { useState } from "react";
-import type {
-  DepartmentName,
-  EmployeeItem,
-  TeamItem,
-  VerificationStatus,
+import {
+  isPermanentAdminEmail,
+  type DepartmentName,
+  type EmployeeItem,
+  type TeamItem,
+  type VerificationStatus,
 } from "@/lib/dashboard-data";
 import type { SecurityPolicyState } from "@/lib/db";
 
@@ -29,6 +30,7 @@ interface AdminConsoleProps {
   onOpenNewEmployee: () => void;
   onEditEmployee: (emp: EmployeeItem) => void;
   onTogglePolicy: (key: keyof SecurityPolicyState, message: string) => void;
+  onRefresh?: () => void;
 }
 
 function formatTeamLabel(name: string): string {
@@ -52,6 +54,7 @@ export default function AdminConsole({
   onOpenNewEmployee,
   onEditEmployee,
   onTogglePolicy,
+  onRefresh,
 }: AdminConsoleProps) {
   const pendingEmployees = employees.filter((e) => e.verificationStatus === "pending");
   const verifiedEmployees = employees.filter((e) => e.verificationStatus === "verified");
@@ -172,63 +175,67 @@ export default function AdminConsole({
           </form>
         )}
 
-        <div className="table-responsive">
-          <table>
-            <thead>
-              <tr>
-                <th>Team Name</th>
-                <th>Description</th>
-                <th>Team Manager</th>
-                <th>Members</th>
-                <th>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {teams.map((team) => {
-                const memberCount = employees.filter(
-                  (e) => e.department === team.name && e.verificationStatus === "verified"
-                ).length;
-                return (
-                  <tr key={team.id}>
-                    <td>
-                      <strong>{formatTeamLabel(team.name)}</strong>
-                    </td>
-                    <td>
-                      <span className="card-sub">{team.description}</span>
-                    </td>
-                    <td>
-                      <select
-                        className="compact-select"
-                        value={team.leadId ?? ""}
-                        aria-label={`Manager for ${team.name} Team`}
-                        onChange={(e) =>
-                          onUpdateTeam(team.id, { leadId: e.target.value || null })
-                        }
-                      >
-                        <option value="">Unassigned</option>
-                        <optgroup label="Current Managers / Team Leads">
-                          {teamLeads.map((lead) => (
-                            <option key={lead.id} value={lead.id}>
-                              {lead.name}
-                            </option>
-                          ))}
-                        </optgroup>
-                        {verifiedNonLeadEmployees.length > 0 && (
-                          <optgroup label="Employees (Promote to Team Lead)">
-                            {verifiedNonLeadEmployees.map((emp) => (
-                              <option key={emp.id} value={emp.id}>
-                                {emp.name} (Promote)
+        {teams.length === 0 ? (
+          <div className="org-empty">
+            No teams created yet. Click &ldquo;+ Create New Team&rdquo; to create your first team.
+          </div>
+        ) : (
+          <div className="table-responsive">
+            <table>
+              <thead>
+                <tr>
+                  <th>Team Name</th>
+                  <th>Description</th>
+                  <th>Team Manager</th>
+                  <th>Members</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {teams.map((team) => {
+                  const memberCount = employees.filter(
+                    (e) => e.department === team.name && e.verificationStatus === "verified"
+                  ).length;
+                  return (
+                    <tr key={team.id}>
+                      <td>
+                        <strong>{formatTeamLabel(team.name)}</strong>
+                      </td>
+                      <td>
+                        <span className="card-sub">{team.description}</span>
+                      </td>
+                      <td>
+                        <select
+                          className="compact-select"
+                          value={team.leadId ?? ""}
+                          aria-label={`Manager for ${team.name} Team`}
+                          onChange={(e) =>
+                            onUpdateTeam(team.id, { leadId: e.target.value || null })
+                          }
+                        >
+                          <option value="">Unassigned</option>
+                          <optgroup label="Current Managers / Team Leads">
+                            {teamLeads.map((lead) => (
+                              <option key={lead.id} value={lead.id}>
+                                {lead.name}
                               </option>
                             ))}
                           </optgroup>
-                        )}
-                      </select>
-                    </td>
-                    <td>
-                      <span className="badge badge-info">{memberCount} confirmed</span>
-                    </td>
-                    <td>
-                      {teams.length > 1 ? (
+                          {verifiedNonLeadEmployees.length > 0 && (
+                            <optgroup label="Employees (Promote to Team Lead)">
+                              {verifiedNonLeadEmployees.map((emp) => (
+                                <option key={emp.id} value={emp.id}>
+                                  {emp.name} (Promote)
+                                </option>
+                              ))}
+                            </optgroup>
+                          )}
+                        </select>
+                      </td>
+                      <td>
+                        <span className="badge badge-info">{memberCount} confirmed</span>
+                      </td>
+                      <td>
                         <button
                           type="button"
                           className="btn btn-danger btn-sm"
@@ -236,16 +243,14 @@ export default function AdminConsole({
                         >
                           Remove
                         </button>
-                      ) : (
-                        <span className="card-sub">Default</span>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
 
       {/* 2. New Employee Registration Confirmations */}
@@ -261,6 +266,11 @@ export default function AdminConsole({
             <span className={`badge ${pendingEmployees.length > 0 ? "badge-warn" : "badge-success"}`}>
               {pendingEmployees.length} pending
             </span>
+            {onRefresh && (
+              <button type="button" className="btn btn-secondary btn-sm" onClick={onRefresh}>
+                ↻ Refresh
+              </button>
+            )}
             <button type="button" className="btn btn-primary btn-sm" onClick={onOpenNewEmployee}>
               + Register Employee
             </button>
@@ -287,7 +297,7 @@ export default function AdminConsole({
               <tbody>
                 {pendingEmployees.map((emp) => {
                   const chosenLead = draftLead[emp.id] ?? emp.reportsTo ?? defaultLeadId;
-                  const chosenDept = draftDept[emp.id] ?? emp.department;
+                  const chosenDept = draftDept[emp.id] ?? emp.department ?? "Unassigned";
                   const chosenRole = draftRole[emp.id] ?? emp.role;
                   const assignedLeadObj = teamLeads.find((l) => l.id === chosenLead);
 
@@ -315,6 +325,9 @@ export default function AdminConsole({
                             }))
                           }
                         >
+                          {(teams.length === 0 || chosenDept === "Unassigned") && (
+                            <option value="Unassigned">No Team (Unassigned)</option>
+                          )}
                           {teams.map((t) => (
                             <option key={t.id} value={t.name}>
                               {t.name}
@@ -458,10 +471,17 @@ export default function AdminConsole({
                           onConfirmEmployee(
                             emp.id,
                             { department: e.target.value },
-                            `Moved ${emp.name} to ${formatTeamLabel(e.target.value)}`
+                            `Moved ${emp.name} to ${
+                              e.target.value === "Unassigned"
+                                ? "Unassigned"
+                                : formatTeamLabel(e.target.value)
+                            }`
                           )
                         }
                       >
+                        {(teams.length === 0 || emp.department === "Unassigned") && (
+                          <option value="Unassigned">No Team (Unassigned)</option>
+                        )}
                         {teams.map((t) => (
                           <option key={t.id} value={t.name}>
                             {t.name}
@@ -535,7 +555,9 @@ export default function AdminConsole({
                     </td>
                     <td>
                       <div className="row-actions" style={{ flexWrap: "wrap" }}>
-                        {emp.verificationStatus !== "verified" ? (
+                        {isPermanentAdminEmail(emp.email) ? (
+                          <span className="badge badge-info">Permanent Admin</span>
+                        ) : emp.verificationStatus !== "verified" ? (
                           <button
                             type="button"
                             className="btn btn-primary btn-sm"

@@ -14,11 +14,15 @@ env:
       - BUILD
       - RUNTIME
   - variable: ADMIN_EMAILS
-    value: alex@zerobots.com
+    value: zerobots.official@gmail.com
+    availability:
+      - RUNTIME
+  - variable: AUTH_TRUST_HOST
+    value: "true"
     availability:
       - RUNTIME
   - variable: MANAGER_EMAILS
-    value: sam@zerobots.com,jordan@zerobots.com
+    value: ""
     availability:
       - RUNTIME
   - variable: USE_FIRESTORE

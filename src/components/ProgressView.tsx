@@ -36,16 +36,12 @@ export default function ProgressView({
   const loggedInMember = employees.find((e) => e.email.toLowerCase() === normalizedEmail) ?? null;
   const employeeById = new Map(employees.map((e) => [e.id, e]));
 
-  // Match tasks assigned to the logged-in user; for generic demo preview employee email, show team-lead-assigned tasks
   const directTasks = loggedInMember ? tasks.filter((t) => t.assigneeId === loggedInMember.id) : [];
   const myTasks =
-    directTasks.length > 0
+    currentUserRole === "employee"
       ? directTasks
-      : currentUserRole === "employee"
-        ? tasks.filter((t) => {
-            const assignee = employeeById.get(t.assigneeId);
-            return assignee?.role === "employee";
-          })
+      : directTasks.length > 0
+        ? directTasks
         : tasks;
 
   const myStats = myTasks.reduce(
@@ -250,24 +246,28 @@ export default function ProgressView({
             </div>
           </div>
 
-          <div className="task-list">
-            {teamSummaries.map((item) => (
-              <div key={item.team.id} className="task-card">
-                <div className="task-card-top">
-                  <div>
-                    <strong>{formatTeamLabel(item.team.name)}</strong>
-                    <div className="card-sub">
-                      {item.submitted}/{item.total} submitted • {item.onTime} on date
+          {teamSummaries.length === 0 ? (
+            <div className="org-empty">No teams created yet.</div>
+          ) : (
+            <div className="task-list">
+              {teamSummaries.map((item) => (
+                <div key={item.team.id} className="task-card">
+                  <div className="task-card-top">
+                    <div>
+                      <strong>{formatTeamLabel(item.team.name)}</strong>
+                      <div className="card-sub">
+                        {item.submitted}/{item.total} submitted • {item.onTime} on date
+                      </div>
                     </div>
+                    <span className="badge badge-info">{item.points} pts</span>
                   </div>
-                  <span className="badge badge-info">{item.points} pts</span>
+                  <div className="progress-bar">
+                    <span style={{ width: `${item.pct}%` }} />
+                  </div>
                 </div>
-                <div className="progress-bar">
-                  <span style={{ width: `${item.pct}%` }} />
-                </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </article>
       </section>
 
@@ -292,25 +292,33 @@ export default function ProgressView({
               </tr>
             </thead>
             <tbody>
-              {memberLeaderboard.map((row, idx) => (
-                <tr key={row.emp.id}>
-                  <td>
-                    <strong>#{idx + 1}</strong>
-                  </td>
-                  <td>
-                    <strong>{row.emp.name}</strong>
-                    <div className="card-sub">{row.emp.title}</div>
-                  </td>
-                  <td>{row.emp.department}</td>
-                  <td>
-                    {row.submitted} / {row.total}
-                  </td>
-                  <td>{row.onTime}</td>
-                  <td>
-                    <span className="badge badge-success">{row.points} pts</span>
+              {memberLeaderboard.length === 0 ? (
+                <tr>
+                  <td colSpan={6}>
+                    <div className="org-empty">No verified members yet.</div>
                   </td>
                 </tr>
-              ))}
+              ) : (
+                memberLeaderboard.map((row, idx) => (
+                  <tr key={row.emp.id}>
+                    <td>
+                      <strong>#{idx + 1}</strong>
+                    </td>
+                    <td>
+                      <strong>{row.emp.name}</strong>
+                      <div className="card-sub">{row.emp.title}</div>
+                    </td>
+                    <td>{row.emp.department}</td>
+                    <td>
+                      {row.submitted} / {row.total}
+                    </td>
+                    <td>{row.onTime}</td>
+                    <td>
+                      <span className="badge badge-success">{row.points} pts</span>
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>

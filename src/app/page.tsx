@@ -7,7 +7,7 @@ import {
   getTotpSecret,
   listEnrolledTotpEmails,
 } from "@/lib/db";
-import { WEEKLY_VELOCITY } from "@/lib/dashboard-data";
+import { isPermanentAdminEmail } from "@/lib/dashboard-data";
 import { getTotpSigningKey, verifyCookieValue } from "@/lib/totp";
 
 export const dynamic = "force-dynamic";
@@ -39,12 +39,18 @@ export default async function HomePage() {
 
   const snapshot = await getDashboardSnapshot();
   const enrolledEmails = await listEnrolledTotpEmails();
+  const permanentAdmin = isPermanentAdminEmail(email);
   const currentEmployee = snapshot.employees.find(
     (e) => e.email.toLowerCase() === email
   );
 
-  if (currentEmployee?.verificationStatus === "suspended") {
-    redirect("/login?error=suspended");
+  if (!permanentAdmin) {
+    if (currentEmployee?.verificationStatus === "suspended") {
+      redirect("/login?error=suspended");
+    }
+    if (!currentEmployee || currentEmployee.verificationStatus !== "verified") {
+      redirect("/login?error=pending_approval");
+    }
   }
 
   async function handleSignOut() {
@@ -59,14 +65,16 @@ export default async function HomePage() {
       user={{
         name: currentEmployee?.name ?? session.user.name ?? "Employee",
         email: session.user.email ?? "",
-        role: currentEmployee?.role ?? session.user.role ?? "employee",
-        department: currentEmployee?.department ?? session.user.department ?? "Robotics",
+        role: permanentAdmin
+          ? "admin"
+          : currentEmployee?.role ?? session.user.role ?? "employee",
+        department:
+          currentEmployee?.department ?? session.user.department ?? "Unassigned",
         totpEnrolled,
       }}
       allowedDomain={process.env.ALLOWED_EMAIL_DOMAIN || "zerobots.com"}
       initialSnapshot={snapshot}
       enrolledTotpEmails={enrolledEmails}
-      velocityByDept={WEEKLY_VELOCITY}
       onSignOut={handleSignOut}
     />
   );

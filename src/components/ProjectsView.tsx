@@ -93,7 +93,17 @@ export default function ProjectsView({
             </tr>
           </thead>
           <tbody>
-            {projects.map((p) => (
+            {projects.length === 0 ? (
+              <tr>
+                <td colSpan={canManage ? 7 : 6}>
+                  <div className="org-empty">
+                    No active projects yet.
+                    {canManage ? " Click \"+ Add\" to create your first project." : ""}
+                  </div>
+                </td>
+              </tr>
+            ) : (
+              projects.map((p) => (
               <tr key={p.id}>
                 <td>
                   <strong>{p.name}</strong>
@@ -161,7 +171,8 @@ export default function ProjectsView({
                   </td>
                 )}
               </tr>
-            ))}
+              ))
+            )}
           </tbody>
         </table>
       </div>

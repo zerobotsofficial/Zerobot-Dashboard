@@ -143,7 +143,14 @@ export default function OrgChart({
           )}
 
           {/* Tier 2: Managers + Tier 3: Dashed Department Groups of Employees */}
-          <div className={`org-managers-row ${visibleManagers.length > 1 ? "has-bus" : ""}`}>
+          {visibleManagers.length === 0 ? (
+            <div className="org-empty" style={{ marginTop: "12px", textAlign: "center" }}>
+              {confirmedEmployees.length === 0
+                ? "No confirmed organization members yet."
+                : "No Team Leads / Managers assigned yet. Confirm employees and assign Team Leads in Admin Console."}
+            </div>
+          ) : (
+            <div className={`org-managers-row ${visibleManagers.length > 1 ? "has-bus" : ""}`}>
             {visibleManagers.map((manager) => {
               const reports = getDirectReports(manager.id);
               const isCurrentManager = manager.email.toLowerCase() === normalizedUserEmail;
@@ -278,7 +285,8 @@ export default function OrgChart({
                 </div>
               );
             })}
-          </div>
+            </div>
+          )}
         </div>
       </div>
 
