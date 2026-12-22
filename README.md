@@ -1,6 +1,18 @@
-# Company Hub — Next.js + React Dashboard
+# ZEROBOTS — Internal Employee Dashboard
 
-Internal company dashboard built with **Next.js (App Router)**, **React**, and **Auth.js (NextAuth v5)** for **free unlimited employee login**.
+Internal company dashboard built with **Next.js (App Router)**, **React**, **Auth.js (NextAuth v5)**, **Google Authenticator (TOTP 2FA)**, and **Cloud Firestore** (with local SQLite fallback for offline development).
+
+## Live Dashboard Link
+
+- **Open Dashboard:** [https://zerobots-dashboard--zerobots-website.us-east4.hosted.app](https://zerobots-dashboard--zerobots-website.us-east4.hosted.app)
+- **Firebase Console:** [https://console.firebase.google.com/project/zerobots-website/apphosting](https://console.firebase.google.com/project/zerobots-website/apphosting)
+
+### Give It a Clean Company Link (e.g. `dashboard.zerobots.com`)
+1. Open **[Firebase Console → App Hosting → `zerobots-dashboard`](https://console.firebase.google.com/project/zerobots-website/apphosting)**.
+2. Go to **Settings → Domains → Add custom domain** and enter `dashboard.zerobots.com` (or `portal.zerobots.com`).
+3. Add the DNS TXT/A/CNAME record shown by Firebase in your domain registrar—Firebase provisions free SSL automatically.
+
+---
 
 ## Run Locally
 
@@ -9,33 +21,22 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:3000`. By default, `.env.local` enables **Demo Preview Login** (`ENABLE_DEMO_LOGIN="true"`) so you can test employee, manager, and admin views right away.
+Open `http://localhost:3000`. Locally, `.env.local` enables **Demo Preview Login** (`ENABLE_DEMO_LOGIN="true"`) and stores data in `data/zerobots.db` (`node:sqlite`).
 
 ---
 
-## Free Employee Login Setup (Unlimited Employees)
+## Free Employee Login Setup (Google Workspace / Microsoft 365)
 
-Auth.js is open-source and free. You only connect a free OAuth app from your company's existing email provider and restrict login to your domain:
-
-1. **Google Workspace / Google OAuth (Free):**
+1. **Google Workspace / Google OAuth:**
    - Go to [Google Cloud Console → Credentials](https://console.cloud.google.com/apis/credentials) and create an **OAuth Client ID** (Web application).
    - Authorized redirect URI:
      - Local: `http://localhost:3000/api/auth/callback/google`
-     - Production: `https://your-domain.com/api/auth/callback/google`
-   - Put `AUTH_GOOGLE_ID` and `AUTH_GOOGLE_SECRET` in `.env.local` (or your hosting provider's environment variables).
-2. **Microsoft 365 / Entra ID (Free):**
-   - Register an app in [Microsoft Entra](https://entra.microsoft.com) with redirect URI `https://your-domain.com/api/auth/callback/microsoft-entra-id`.
-   - Put `AUTH_MICROSOFT_ENTRA_ID_ID`, `AUTH_MICROSOFT_ENTRA_ID_SECRET`, and `AUTH_MICROSOFT_ENTRA_ID_ISSUER` in your environment variables.
-3. **Restrict Access to Your Company Domain:**
-   - Set `ALLOWED_EMAIL_DOMAIN="yourcompany.com"` (e.g., `zerobots.com`).
-   - `src/auth.ts` automatically rejects anyone whose verified email does not end in `@yourcompany.com`.
-   - Set `ENABLE_DEMO_LOGIN="false"` and generate a strong `AUTH_SECRET` (`npx auth secret`) before deploying.
-
----
-
-## Free Hosting Options for Next.js
-
-1. **Cloudflare Workers / Pages (Free Tier):** Supports full-stack Next.js via `@opennextjs/cloudflare`. Plus **Cloudflare Zero Trust Access** is free for up to **50 users** if you want an extra network-level gate.
-2. **Netlify (Free Starter Plan):** Supports Next.js App Router SSR + Auth.js API routes out of the box from GitHub.
-3. **Vercel (Hobby Plan):** Free for personal/non-commercial testing & hobby deployments (note: commercial company apps require Pro on Vercel, whereas Cloudflare / Netlify / self-hosted Docker or Render allow broader use—check each provider's terms for your company).
-4. **Firebase App Hosting / Google Cloud Run:** Generous free monthly quota for containerized or Next.js apps.
+     - Live: `https://zerobots-dashboard--zerobots-website.us-east4.hosted.app/api/auth/callback/google`
+   - Store keys with `npx.cmd -y firebase-tools@latest apphosting:secrets:set`:
+     - `AUTH_GOOGLE_ID`
+     - `AUTH_GOOGLE_SECRET`
+2. **Restrict to `@zerobots.com`:**
+   - Set `ALLOWED_EMAIL_DOMAIN="zerobots.com"` and `ENABLE_DEMO_LOGIN="false"` in `apphosting.yaml`, then redeploy:
+     ```bash
+     npx.cmd -y firebase-tools@latest deploy --only apphosting
+     ```
