@@ -1381,3 +1381,214 @@ th {
 @media (max-width: 560px) {
   .form-grid-two { grid-template-columns: 1fr; }
 }
+
+/* --- Isometric 3D Creative Organization Chart --- */
+.iso-org-wrap {
+  position: relative;
+  width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: radial-gradient(circle at 50% 25%, rgba(0, 212, 255, 0.08), transparent 62%),
+    var(--surface);
+  padding: 16px;
+}
+
+.iso-org-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.iso-stage {
+  position: relative;
+  min-width: 780px;
+  margin: 0 auto;
+}
+
+.iso-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.iso-edge-base {
+  stroke: var(--border);
+  stroke-width: 2.2;
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.iso-edge-pulse {
+  stroke: var(--primary);
+  stroke-width: 2.4;
+  fill: none;
+  stroke-dasharray: 8 10;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.75;
+  animation: isoDashFlow 2.6s linear infinite;
+}
+
+.iso-edge-active {
+  stroke: var(--primary);
+  stroke-width: 3;
+  opacity: 1;
+}
+
+.iso-leader-line {
+  stroke: var(--text-muted);
+  stroke-width: 1.4;
+  stroke-dasharray: 4 4;
+  fill: none;
+  opacity: 0.7;
+  transition: stroke 0.2s ease, opacity 0.2s ease;
+}
+
+.iso-node-group {
+  cursor: pointer;
+}
+
+.iso-node-group:hover .iso-leader-line,
+.iso-node-group.selected .iso-leader-line {
+  stroke: var(--primary);
+  opacity: 1;
+}
+
+.iso-pad-outer {
+  fill: var(--surface);
+  stroke: var(--border);
+  stroke-width: 2;
+  transition: stroke 0.25s ease, filter 0.25s ease;
+}
+
+.iso-node-group:hover .iso-pad-outer,
+.iso-node-group.selected .iso-pad-outer {
+  stroke: var(--primary);
+  filter: drop-shadow(0 6px 14px rgba(0, 212, 255, 0.28));
+}
+
+.iso-pad-ring {
+  fill: none;
+  stroke: var(--primary);
+  stroke-width: 1.5;
+  opacity: 0.28;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: isoRingPulse 3s ease-in-out infinite;
+}
+
+.iso-node-group.selected .iso-pad-ring {
+  opacity: 0.85;
+  stroke-width: 2;
+}
+
+.iso-character {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  animation: isoFloat 3.4s ease-in-out infinite;
+  transition: transform 0.25s ease;
+}
+
+.iso-node-group:hover .iso-character {
+  filter: drop-shadow(0 6px 10px rgba(0, 212, 255, 0.22));
+}
+
+.iso-callout {
+  position: absolute;
+  transform: translateY(-50%);
+  width: 196px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 8px 10px;
+  box-shadow: 0 6px 18px rgba(10, 25, 47, 0.08);
+  cursor: pointer;
+  transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+  z-index: 2;
+}
+
+.iso-callout.align-right {
+  text-align: right;
+}
+
+.iso-callout:hover,
+.iso-callout.selected {
+  border-color: var(--primary);
+  box-shadow: 0 10px 24px rgba(0, 212, 255, 0.18);
+  transform: translateY(-54%);
+  z-index: 4;
+}
+
+.iso-callout-title {
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  justify-content: space-between;
+}
+
+.iso-callout.align-right .iso-callout-title {
+  flex-direction: row-reverse;
+}
+
+.iso-callout-role {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--primary-dark, #0094b8);
+  margin-top: 2px;
+}
+
+[data-theme="dark"] .iso-callout-role {
+  color: var(--primary);
+}
+
+.iso-callout-meta {
+  font-size: 0.7rem;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.iso-selected-bar {
+  margin-top: 12px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+@keyframes isoFloat {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-4px); }
+}
+
+@keyframes isoDashFlow {
+  to { stroke-dashoffset: -36; }
+}
+
+@keyframes isoRingPulse {
+  0%, 100% { transform: scale(1); opacity: 0.25; }
+  50% { transform: scale(1.08); opacity: 0.65; }
+}
+
+@keyframes isoAppear {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.iso-node-appear {
+  animation: isoAppear 0.45s ease both;
+}

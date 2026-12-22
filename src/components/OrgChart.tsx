@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
+import IsometricOrgChart from "@/components/IsometricOrgChart";
 import {
   formatEmployeeRoleLabel,
   type DepartmentName,
@@ -45,6 +46,8 @@ export default function OrgChart({
   onAssignTask,
 }: OrgChartProps) {
   const [activeDept, setActiveDept] = useState<"all" | DepartmentName>("all");
+  const [viewMode, setViewMode] = useState<"isometric" | "classic">("isometric");
+  const [isoSelectedId, setIsoSelectedId] = useState<string | null>(null);
   const departmentFilters: Array<"all" | DepartmentName> = ["all", ...teams.map((t) => t.name)];
 
   const confirmedEmployees = employees.filter(
@@ -313,6 +316,30 @@ export default function OrgChart({
 
   return (
     <div className="org-canvas">
+      <div className="iso-org-header">
+        <span className="card-sub">
+          {viewMode === "isometric"
+            ? "Interactive 3D isometric chart — hover or click any member to inspect reporting lines"
+            : "Classic hierarchical tree view"}
+        </span>
+        <div className="segmented" role="tablist" aria-label="Org chart style">
+          <button
+            type="button"
+            className={viewMode === "isometric" ? "active" : ""}
+            onClick={() => setViewMode("isometric")}
+          >
+            Isometric 3D
+          </button>
+          <button
+            type="button"
+            className={viewMode === "classic" ? "active" : ""}
+            onClick={() => setViewMode("classic")}
+          >
+            Classic Tree
+          </button>
+        </div>
+      </div>
+
       <div className="org-canvas-body">
         <aside className="org-dept-rail" aria-label="Filter org chart by department">
           {departmentFilters.map((dept) => (
@@ -327,18 +354,35 @@ export default function OrgChart({
           ))}
         </aside>
 
-        <div className="org-diagram">
-          {rootNodes.length === 0 ? (
-            <div className="org-empty" style={{ marginTop: "12px", textAlign: "center" }}>
-              No organization members in the chart yet. Assign Executives, Managers, or Employees via
-              &ldquo;+ Assign People to Org&rdquo; or Admin Console.
-            </div>
-          ) : (
-            <div className={`org-managers-row ${rootNodes.length > 1 ? "has-bus" : ""}`}>
-              {rootNodes.map((root) => renderTreeNode(root, true, new Set()))}
-            </div>
-          )}
-        </div>
+        {viewMode === "isometric" ? (
+          <IsometricOrgChart
+            employees={employees}
+            allConfirmedById={confirmedById}
+            rootNodes={rootNodes}
+            getDirectChildren={getDirectChildren}
+            countOpenTasks={countOpenTasks}
+            canAssignTo={canAssignTo}
+            currentUserEmail={currentUserEmail}
+            currentUserRole={currentUserRole}
+            selectedId={isoSelectedId}
+            onSelectId={(id) => setIsoSelectedId((curr) => (curr === id ? null : id))}
+            onInspectEmployee={onInspectEmployee}
+            onAssignTask={onAssignTask}
+          />
+        ) : (
+          <div className="org-diagram">
+            {rootNodes.length === 0 ? (
+              <div className="org-empty" style={{ marginTop: "12px", textAlign: "center" }}>
+                No organization members in the chart yet. Assign Executives, Managers, or Employees via
+                &ldquo;+ Assign People to Org&rdquo; or Admin Console.
+              </div>
+            ) : (
+              <div className={`org-managers-row ${rootNodes.length > 1 ? "has-bus" : ""}`}>
+                {rootNodes.map((root) => renderTreeNode(root, true, new Set()))}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {pendingCount > 0 && (
