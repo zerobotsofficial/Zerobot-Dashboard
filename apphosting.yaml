@@ -21,10 +21,6 @@ env:
     value: "true"
     availability:
       - RUNTIME
-  - variable: MANAGER_EMAILS
-    value: ""
-    availability:
-      - RUNTIME
   - variable: USE_FIRESTORE
     value: "true"
     availability:
