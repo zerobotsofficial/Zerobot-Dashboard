@@ -48,17 +48,15 @@ export default function OrgChart({
   const [activeDept, setActiveDept] = useState<"all" | DepartmentName>("all");
   const departmentFilters: Array<"all" | DepartmentName> = ["all", ...teams.map((t) => t.name)];
 
-  const confirmedEmployees = employees.filter((e) => e.verificationStatus === "verified");
+  const confirmedEmployees = employees.filter(
+    (e) => e.verificationStatus === "verified" && e.role !== "admin"
+  );
   const pendingCount = employees.filter((e) => e.verificationStatus === "pending").length;
   const normalizedUserEmail = currentUserEmail.trim().toLowerCase();
   const loggedInMember = confirmedEmployees.find(
     (e) => e.email.toLowerCase() === normalizedUserEmail
   );
 
-  const topAdmins = confirmedEmployees.filter(
-    (e) => e.reportsTo === null && e.role === "admin"
-  );
-  const topAdminIds = new Set(topAdmins.map((c) => c.id));
   const confirmedById = new Map(confirmedEmployees.map((e) => [e.id, e]));
 
   const visibleExecutives = confirmedEmployees.filter((e) => {
@@ -84,11 +82,10 @@ export default function OrgChart({
   );
   const managerIds = new Set(allManagers.map((m) => m.id));
 
-  // Managers report to Executives or Zerobots Admin (or Top Level); sub-managers nest under their parent manager
+  // Managers report to Executives or Top Level; sub-managers nest under their parent manager
   const topTierManagers = allManagers.filter(
     (m) =>
       !m.reportsTo ||
-      topAdminIds.has(m.reportsTo) ||
       executiveIds.has(m.reportsTo) ||
       !managerIds.has(m.reportsTo)
   );
@@ -130,16 +127,11 @@ export default function OrgChart({
   const countOpenTasks = (empId: string) =>
     tasks.filter((t) => t.assigneeId === empId && t.status !== "Done").length;
 
-  // Task assignment hierarchy: Admin -> Executive/Manager, Executive -> Manager/Directs, Manager -> Direct Employees
+  // Task assignment hierarchy: Executive -> All Managers & Employees; Manager -> Direct Employees
   const canAssignTo = (target: EmployeeItem): boolean => {
-    if (currentUserRole === "admin") {
-      return target.role === "executive" || target.role === "manager";
-    }
-    if (currentUserRole === "executive") {
-      return (
-        target.role === "manager" ||
-        Boolean(loggedInMember && target.reportsTo === loggedInMember.id)
-      );
+    if (target.role === "admin") return false;
+    if (currentUserRole === "admin" || currentUserRole === "executive") {
+      return true;
     }
     if (currentUserRole === "manager") {
       if (loggedInMember && loggedInMember.role === "manager") {
@@ -167,43 +159,9 @@ export default function OrgChart({
           ))}
         </aside>
 
-        {/* Main Org Tree Canvas */}
+        {/* Main Org Tree Canvas (3 levels: Executive -> Managers -> Employees; Admin stays in Admin Console) */}
         <div className="org-diagram">
-          {/* Tier 1: Top-Level System Admin (Zerobots) */}
-          {topAdmins.length > 0 && (
-            <div className="org-tier-root">
-              {topAdmins.map((adminAcc) => {
-                const isPermAdmin = isPermanentAdminEmail(adminAcc.email);
-                return (
-                  <div
-                    key={adminAcc.id}
-                    className="org-person-card org-person-ceo"
-                    onClick={() => onInspectEmployee(adminAcc)}
-                  >
-                    <div className="avatar">{getInitials(adminAcc.name)}</div>
-                    <div className="org-person-text">
-                      <div className="org-person-name">
-                        {adminAcc.name}
-                        <span className="badge badge-info">{adminAcc.employeeCode}</span>
-                      </div>
-                      <div className="org-person-role">
-                        {isPermAdmin ? `${adminAcc.title} • Top Level (No Team)` : adminAcc.title}
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-
-          {/* Vertical drop from Admin */}
-          {topAdmins.length > 0 && hasBelowAdmin && (
-            <div className="org-bus-stem" aria-hidden="true">
-              <span className="org-node-dot" />
-            </div>
-          )}
-
-          {/* Tier 2: Executives Assigned by Admin */}
+          {/* Tier 1: Executives */}
           {visibleExecutives.length > 0 && (
             <>
               <div className={`org-managers-row ${visibleExecutives.length > 1 ? "has-bus" : ""}`}>
@@ -234,7 +192,7 @@ export default function OrgChart({
                               Reports to:{" "}
                               <strong>
                                 {exec.reportsTo
-                                  ? confirmedById.get(exec.reportsTo)?.name ?? "Zerobots"
+                                  ? confirmedById.get(exec.reportsTo)?.name ?? "Top Level"
                                   : "Top Level"}
                               </strong>
                             </div>
@@ -280,12 +238,12 @@ export default function OrgChart({
             </>
           )}
 
-          {/* Tier 3: Managers + Direct Employees */}
+          {/* Tier 2/3: Managers + Direct Employees */}
           {!hasBelowAdmin ? (
             <div className="org-empty" style={{ marginTop: "12px", textAlign: "center" }}>
               {confirmedEmployees.length === 0
-                ? "No confirmed organization members yet."
-                : "No Executives, Managers, or Employees assigned below Admin yet. Click \"+ Assign People to Org\" above or confirm members in Admin Console."}
+                ? "No organization members in the chart yet. Assign Executives, Managers, or Employees via \"+ Assign People to Org\" or Admin Console."
+                : "No Managers or Employees assigned below Executive yet."}
             </div>
           ) : hasLowerTier ? (
             <div
@@ -436,7 +394,7 @@ export default function OrgChart({
                   <span className="org-node-dot" />
                 </div>
                 <div className="org-group-box">
-                  <span className="org-group-pill">Assigned Below Admin</span>
+                  <span className="org-group-pill">Direct Members</span>
                   <div className="org-employees-grid">
                     {directEmployeesUnderTop.map((emp) => {
                       const empOpen = countOpenTasks(emp.id);

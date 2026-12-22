@@ -18,6 +18,8 @@ import {
   type VerificationStatus,
 } from "@/lib/dashboard-data";
 
+import type { EmployeeRole } from "@/types/next-auth";
+
 function toInputDateValue(raw?: string | null): string {
   const parsed = parseTaskDate(raw);
   const date = parsed ?? new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
@@ -33,7 +35,7 @@ function toDisplayDate(inputDate: string): string {
 }
 
 interface AssignTaskModalProps {
-  isAdmin: boolean;
+  userRole: EmployeeRole;
   userName: string;
   initialTeam: DepartmentName;
   initialAssigneeId: string;
@@ -44,7 +46,7 @@ interface AssignTaskModalProps {
 }
 
 export function AssignTaskModal({
-  isAdmin,
+  userRole,
   userName,
   initialTeam,
   initialAssigneeId,
@@ -64,12 +66,16 @@ export function AssignTaskModal({
     }
   }, [optionsList, selectedAssigneeId]);
 
+  const isExecutiveOrAdmin = userRole === "executive" || userRole === "admin";
+
   return (
     <Modal
       title={
-        isAdmin
-          ? "Assign Task to Manager (CEO → Manager)"
-          : "Assign Task to Employee (Manager → Employee)"
+        userRole === "executive"
+          ? "Assign Task (Executive → All Teams)"
+          : userRole === "admin"
+            ? "Assign Task (Admin → Member)"
+            : "Assign Task to Employee (Manager → Employee)"
       }
       onClose={onClose}
     >
@@ -98,9 +104,11 @@ export function AssignTaskModal({
         <div className="org-chain-pill">
           <span className="status-dot" />
           <span>
-            {isAdmin
-              ? "CEO delegates tasks to Managers only"
-              : "Manager delegates tasks to their Employees only"}
+            {userRole === "executive"
+              ? "Executive can view all teams and assign tasks to everyone"
+              : userRole === "admin"
+                ? "Admin assigns tasks to Executives, Managers, or Employees"
+                : "Manager delegates tasks to their Employees only"}
           </span>
         </div>
         <div className="form-grid-two">
@@ -123,7 +131,9 @@ export function AssignTaskModal({
             </select>
           </label>
           <label className="form-group">
-            <span>{isAdmin ? "Assign To (Manager)" : "Assign To (Employee)"}</span>
+            <span>
+              {isExecutiveOrAdmin ? "Assign To (Manager / Employee)" : "Assign To (Employee)"}
+            </span>
             <select
               className="input-field"
               value={selectedAssigneeId}
@@ -473,7 +483,7 @@ export function NewEmployeeModal({
               phone: String(fd.get("phone") || "").trim(),
               title: String(fd.get("title") || typedRoleLabel).trim(),
               department: String(fd.get("department") || teams[0]?.name || "Unassigned"),
-              role: inferSystemRoleFromLabel(typedRoleLabel),
+              role: (fd.get("role") as EmployeeItem["role"]) || inferSystemRoleFromLabel(typedRoleLabel),
               roleLabel: typedRoleLabel || "Employee",
               location: String(fd.get("location") || "HQ Lab").trim(),
               joinedDate: new Date().toISOString().slice(0, 10),
@@ -537,12 +547,23 @@ export function NewEmployeeModal({
           <label className="form-group">
             <span>Department / Team</span>
             <select className="input-field" name="department" defaultValue={teams[0]?.name ?? "Unassigned"}>
-              {teams.length === 0 && <option value="Unassigned">No Team (Unassigned)</option>}
+              <option value="Unassigned">No Team (Unassigned)</option>
               {teams.map((t) => (
                 <option key={t.id} value={t.name}>
                   {t.name}
                 </option>
               ))}
+            </select>
+          </label>
+        </div>
+        <div className="form-grid-two">
+          <label className="form-group">
+            <span>Dashboard Access</span>
+            <select className="input-field" name="role" defaultValue="employee">
+              <option value="employee">Employee Dashboard</option>
+              <option value="manager">Manager Dashboard</option>
+              <option value="executive">Executive Dashboard</option>
+              <option value="admin">Admin</option>
             </select>
           </label>
           <label className="form-group">
@@ -638,7 +659,8 @@ export function EditEmployeeModal({
                   : String(fd.get("department") || employee.department),
                 role: permanentAdmin
                   ? "admin"
-                  : inferSystemRoleFromLabel(typedRoleLabel),
+                  : ((fd.get("role") as EmployeeItem["role"]) ||
+                    inferSystemRoleFromLabel(typedRoleLabel)),
                 roleLabel: permanentAdmin ? "Admin" : typedRoleLabel || "Employee",
                 reportsTo: permanentAdmin ? null : String(fd.get("reportsTo") || "") || null,
                 verificationStatus: permanentAdmin
@@ -706,9 +728,9 @@ export function EditEmployeeModal({
                 defaultValue={permanentAdmin ? "Unassigned" : employee.department}
                 disabled={permanentAdmin}
               >
-                {(permanentAdmin || teams.length === 0 || employee.department === "Unassigned") && (
-                  <option value="Unassigned">No Team (Top Level / Unassigned)</option>
-                )}
+                <option value="Unassigned">
+                  {permanentAdmin ? "No Team (Top Level / Unassigned)" : "No Team (Unassigned)"}
+                </option>
                 {!permanentAdmin &&
                   teams.map((t) => (
                     <option key={t.id} value={t.name}>
@@ -730,6 +752,20 @@ export function EditEmployeeModal({
           </div>
           <div className="form-grid-two">
             <label className="form-group">
+              <span>Dashboard Access</span>
+              <select
+                className="input-field"
+                name="role"
+                defaultValue={permanentAdmin ? "admin" : employee.role}
+                disabled={permanentAdmin}
+              >
+                <option value="employee">Employee Dashboard</option>
+                <option value="manager">Manager Dashboard</option>
+                <option value="executive">Executive Dashboard</option>
+                <option value="admin">Admin</option>
+              </select>
+            </label>
+            <label className="form-group">
               <span>Account Role (Type Role)</span>
               <input
                 className="input-field"
@@ -741,18 +777,18 @@ export function EditEmployeeModal({
                 required
               />
             </label>
-            <label className="form-group">
-              <span>Reports To (Zerobots / Executive / Manager)</span>
-              <select
-                className="input-field"
-                name="reportsTo"
-                defaultValue={permanentAdmin ? "" : employee.reportsTo ?? ""}
-                disabled={permanentAdmin}
-              >
-                <ReportsToOptions employees={employees} excludeEmployeeId={employee.id} />
-              </select>
-            </label>
           </div>
+          <label className="form-group">
+            <span>Reports To (Zerobots / Executive / Manager)</span>
+            <select
+              className="input-field"
+              name="reportsTo"
+              defaultValue={permanentAdmin ? "" : employee.reportsTo ?? ""}
+              disabled={permanentAdmin}
+            >
+              <ReportsToOptions employees={employees} excludeEmployeeId={employee.id} />
+            </select>
+          </label>
           <div className="form-grid-two">
             <label className="form-group">
               <span>Verification Status</span>
@@ -865,7 +901,7 @@ export function AssignOrgMemberModal({
             ).trim();
             onAssign(chosen.id, {
               title: String(fd.get("title") || chosen.title).trim(),
-              role: inferSystemRoleFromLabel(typedRoleLabel),
+              role: (fd.get("role") as EmployeeItem["role"]) || inferSystemRoleFromLabel(typedRoleLabel),
               roleLabel: typedRoleLabel || "Employee",
               department: String(fd.get("department") || "Unassigned"),
               reportsTo: String(fd.get("reportsTo") || "") || null,
@@ -889,6 +925,18 @@ export function AssignOrgMemberModal({
           </label>
           <div className="form-grid-two">
             <label className="form-group">
+              <span>Dashboard Access</span>
+              <select
+                className="input-field"
+                name="role"
+                defaultValue={chosen?.role === "admin" ? "executive" : chosen?.role ?? "executive"}
+              >
+                <option value="executive">Executive Dashboard</option>
+                <option value="manager">Manager Dashboard</option>
+                <option value="employee">Employee Dashboard</option>
+              </select>
+            </label>
+            <label className="form-group">
               <span>Account Role (Type Role)</span>
               <input
                 className="input-field"
@@ -899,16 +947,16 @@ export function AssignOrgMemberModal({
                 required
               />
             </label>
-            <label className="form-group">
-              <span>Position / Title</span>
-              <input
-                className="input-field"
-                name="title"
-                defaultValue={chosen?.title || "Executive"}
-                required
-              />
-            </label>
           </div>
+          <label className="form-group">
+            <span>Position / Title</span>
+            <input
+              className="input-field"
+              name="title"
+              defaultValue={chosen?.title || "Executive"}
+              required
+            />
+          </label>
           <div className="form-grid-two">
             <label className="form-group">
               <span>Reports To (Zerobots / Executive / Manager)</span>

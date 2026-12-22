@@ -69,6 +69,7 @@ export default function AdminConsole({
   const [draftLead, setDraftLead] = useState<Record<string, string>>({});
   const [draftDept, setDraftDept] = useState<Record<string, DepartmentName>>({});
   const [draftRole, setDraftRole] = useState<Record<string, string>>({});
+  const [draftAccess, setDraftAccess] = useState<Record<string, EmployeeItem["role"]>>({});
   const [accountFilter, setAccountFilter] = useState<"all" | VerificationStatus>("all");
 
   const [showTeamForm, setShowTeamForm] = useState(false);
@@ -292,7 +293,7 @@ export default function AdminConsole({
                 <tr>
                   <th>New Employee</th>
                   <th>Team</th>
-                  <th>Account Role</th>
+                  <th>Dashboard &amp; Account Role</th>
                   <th>Reports To</th>
                   <th>Confirmation</th>
                 </tr>
@@ -303,7 +304,11 @@ export default function AdminConsole({
                   const chosenDept = draftDept[emp.id] ?? emp.department ?? "Unassigned";
                   const chosenRoleLabel =
                     draftRole[emp.id] ?? formatEmployeeRoleLabel(emp);
-                  const chosenSystemRole = inferSystemRoleFromLabel(chosenRoleLabel);
+                  const chosenSystemRole =
+                    draftAccess[emp.id] ??
+                    (emp.role === "admin"
+                      ? "admin"
+                      : inferSystemRoleFromLabel(chosenRoleLabel));
                   const assignedLeadObj = employees.find((l) => l.id === chosenLead);
 
                   return (
@@ -328,9 +333,7 @@ export default function AdminConsole({
                             }))
                           }
                         >
-                          {(teams.length === 0 || chosenDept === "Unassigned") && (
-                            <option value="Unassigned">No Team (Unassigned)</option>
-                          )}
+                          <option value="Unassigned">No Team (Unassigned)</option>
                           {teams.map((t) => (
                             <option key={t.id} value={t.name}>
                               {t.name}
@@ -339,20 +342,37 @@ export default function AdminConsole({
                         </select>
                       </td>
                       <td>
-                        <input
-                          type="text"
-                          className="compact-select"
-                          style={{ minWidth: "150px" }}
-                          value={chosenRoleLabel}
-                          placeholder="e.g. Executive, CEO, Manager, Employee"
-                          aria-label={`Account role for ${emp.name}`}
-                          onChange={(e) =>
-                            setDraftRole((prev) => ({
-                              ...prev,
-                              [emp.id]: e.target.value,
-                            }))
-                          }
-                        />
+                        <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+                          <select
+                            className="compact-select"
+                            value={chosenSystemRole}
+                            aria-label={`Dashboard access for ${emp.name}`}
+                            onChange={(e) =>
+                              setDraftAccess((prev) => ({
+                                ...prev,
+                                [emp.id]: e.target.value as EmployeeItem["role"],
+                              }))
+                            }
+                          >
+                            <option value="employee">Employee Dashboard</option>
+                            <option value="manager">Manager Dashboard</option>
+                            <option value="executive">Executive Dashboard</option>
+                          </select>
+                          <input
+                            type="text"
+                            className="compact-select"
+                            style={{ minWidth: "150px" }}
+                            value={chosenRoleLabel}
+                            placeholder="Type role (e.g. CEO, Lead)"
+                            aria-label={`Account role for ${emp.name}`}
+                            onChange={(e) =>
+                              setDraftRole((prev) => ({
+                                ...prev,
+                                [emp.id]: e.target.value,
+                              }))
+                            }
+                          />
+                        </div>
                       </td>
                       <td>
                         <select
@@ -438,7 +458,7 @@ export default function AdminConsole({
             <thead>
               <tr>
                 <th>Employee</th>
-                <th>Account Role</th>
+                <th>Dashboard &amp; Role</th>
                 <th>Team</th>
                 <th>Reports To (Zerobots / Executive / Manager)</th>
                 <th>Status &amp; 2FA</th>
@@ -458,6 +478,37 @@ export default function AdminConsole({
                     </td>
                     <td>
                       <div>{formatEmployeeRoleLabel(emp)}</div>
+                      {!isPermanentAdminEmail(emp.email) ? (
+                        <select
+                          className="compact-select"
+                          style={{ marginTop: "4px" }}
+                          value={emp.role}
+                          aria-label={`Dashboard access for ${emp.name}`}
+                          onChange={(e) => {
+                            const nextRole = e.target.value as EmployeeItem["role"];
+                            onConfirmEmployee(
+                              emp.id,
+                              { role: nextRole },
+                              `Set ${emp.name}'s dashboard to ${
+                                nextRole === "executive"
+                                  ? "Executive Dashboard"
+                                  : nextRole === "manager"
+                                    ? "Manager Dashboard"
+                                    : nextRole === "admin"
+                                      ? "Admin"
+                                      : "Employee Dashboard"
+                              }`
+                            );
+                          }}
+                        >
+                          <option value="employee">Employee Dashboard</option>
+                          <option value="manager">Manager Dashboard</option>
+                          <option value="executive">Executive Dashboard</option>
+                          <option value="admin">Admin</option>
+                        </select>
+                      ) : (
+                        <div className="card-sub">Admin Console</div>
+                      )}
                     </td>
                     <td>
                       <select
@@ -476,9 +527,7 @@ export default function AdminConsole({
                           )
                         }
                       >
-                        {(teams.length === 0 || emp.department === "Unassigned") && (
-                          <option value="Unassigned">No Team (Unassigned)</option>
-                        )}
+                        <option value="Unassigned">No Team (Unassigned)</option>
                         {teams.map((t) => (
                           <option key={t.id} value={t.name}>
                             {t.name}

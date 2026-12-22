@@ -179,15 +179,9 @@ export default function DashboardClient({
   }, [employees, userEmailKey]);
 
   const canAssignTo = (target: EmployeeItem): boolean => {
-    if (target.verificationStatus !== "verified") return false;
-    if (user.role === "admin") {
-      return target.role === "executive" || target.role === "manager";
-    }
-    if (user.role === "executive") {
-      return (
-        target.role === "manager" ||
-        Boolean(loggedInMember && target.reportsTo === loggedInMember.id)
-      );
+    if (target.verificationStatus !== "verified" || target.role === "admin") return false;
+    if (user.role === "admin" || user.role === "executive") {
+      return true;
     }
     if (user.role === "manager") {
       if (loggedInMember && loggedInMember.role === "manager") {
@@ -239,8 +233,10 @@ export default function DashboardClient({
   }, [teams, user.role, myTeam, loggedInMember, assignableEmployees]);
 
   const filteredTasks = useMemo(() => {
-    const managerNames = new Set(
-      employees.filter((e) => e.role === "manager").map((e) => e.name.trim().toLowerCase())
+    const leaderNames = new Set(
+      employees
+        .filter((e) => e.role === "manager" || e.role === "executive")
+        .map((e) => e.name.trim().toLowerCase())
     );
     const myLeadName =
       loggedInMember?.reportsTo
@@ -254,11 +250,11 @@ export default function DashboardClient({
       if (user.role === "employee") {
         if (myTeam && taskTeam !== myTeam) return false;
         const assignedByLower = task.assignedBy.trim().toLowerCase();
-        if (!managerNames.has(assignedByLower)) return false;
-        if (loggedInMember && loggedInMember.role === "employee") {
-          const isMyTask = task.assigneeId === loggedInMember.id;
+        const isMyTask = Boolean(loggedInMember && task.assigneeId === loggedInMember.id);
+        if (!isMyTask && !leaderNames.has(assignedByLower)) return false;
+        if (!isMyTask && loggedInMember && loggedInMember.role === "employee") {
           const isFromMyLead = myLeadName ? assignedByLower === myLeadName : true;
-          if (!isMyTask && !isFromMyLead) return false;
+          if (!isFromMyLead) return false;
         }
       }
 
@@ -463,8 +459,8 @@ export default function DashboardClient({
   const openAssignModal = (assignee?: EmployeeItem, team?: DepartmentName) => {
     if (assignableEmployees.length === 0) {
       notify(
-        user.role === "admin"
-          ? "No verified Managers available to assign tasks."
+        user.role === "admin" || user.role === "executive"
+          ? "No verified Executives, Managers, or Employees available to assign tasks."
           : "No verified team Employees available under your team."
       );
       return;
@@ -675,9 +671,11 @@ export default function DashboardClient({
                 >
                   <div className="kpi-top">
                     <span className="kpi-label">Org Members</span>
-                    <span className="badge badge-info">{teamLeads.length} leads</span>
+                    <span className="badge badge-info">
+                      {employees.filter((e) => e.role === "manager" || e.role === "executive").length} leads
+                    </span>
                   </div>
-                  <div className="kpi-value">{employees.length}</div>
+                  <div className="kpi-value">{employees.filter((e) => e.role !== "admin").length}</div>
                   <div className="kpi-foot">Open Org Chart tab →</div>
                 </button>
 
@@ -1217,7 +1215,7 @@ export default function DashboardClient({
 
       {taskModalAssigneeId !== null && (
         <AssignTaskModal
-          isAdmin={isAdmin}
+          userRole={user.role}
           userName={user.name}
           initialTeam={taskModalTeam}
           initialAssigneeId={taskModalAssigneeId}

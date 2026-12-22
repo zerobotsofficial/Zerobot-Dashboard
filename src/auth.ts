@@ -91,8 +91,11 @@ providers.push(
       let employee = snapshot.employees.find((e) => e.email.toLowerCase() === email);
 
       if (!identifier.includes("@")) {
+        const normalizeCode = (val: string) =>
+          val.trim().toLowerCase().replace(/[\s-]+/g, "");
+        const targetCode = normalizeCode(identifier);
         employee = snapshot.employees.find(
-          (e) => e.employeeCode.trim().toLowerCase() === identifier.toLowerCase()
+          (e) => normalizeCode(e.employeeCode) === targetCode
         );
         if (!employee) {
           return null;

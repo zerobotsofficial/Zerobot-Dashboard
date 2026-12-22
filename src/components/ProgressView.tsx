@@ -88,9 +88,9 @@ export default function ProgressView({
     };
   });
 
-  // Leaderboard across verified members
+  // Leaderboard across verified org members (excluding System Admin)
   const memberLeaderboard = employees
-    .filter((e) => e.verificationStatus === "verified")
+    .filter((e) => e.verificationStatus === "verified" && e.role !== "admin")
     .map((emp) => {
       const empTasks = tasks.filter((t) => t.assigneeId === emp.id);
       let points = 0;
