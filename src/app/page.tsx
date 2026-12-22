@@ -39,6 +39,13 @@ export default async function HomePage() {
 
   const snapshot = await getDashboardSnapshot();
   const enrolledEmails = await listEnrolledTotpEmails();
+  const currentEmployee = snapshot.employees.find(
+    (e) => e.email.toLowerCase() === email
+  );
+
+  if (currentEmployee?.verificationStatus === "suspended") {
+    redirect("/login?error=suspended");
+  }
 
   async function handleSignOut() {
     "use server";
@@ -50,10 +57,10 @@ export default async function HomePage() {
   return (
     <DashboardClient
       user={{
-        name: session.user.name ?? "Employee",
+        name: currentEmployee?.name ?? session.user.name ?? "Employee",
         email: session.user.email ?? "",
-        role: session.user.role ?? "employee",
-        department: session.user.department ?? "Operations",
+        role: currentEmployee?.role ?? session.user.role ?? "employee",
+        department: currentEmployee?.department ?? session.user.department ?? "Robotics",
         totpEnrolled,
       }}
       allowedDomain={process.env.ALLOWED_EMAIL_DOMAIN || "zerobots.com"}

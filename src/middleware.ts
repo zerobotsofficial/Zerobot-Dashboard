@@ -1,6 +1,9 @@
+import NextAuth from "next-auth";
 import { NextResponse } from "next/server";
-import { auth } from "@/auth";
+import { authConfig } from "@/auth.config";
 import { getTotpSigningKey, verifyCookieValue } from "@/lib/totp";
+
+const { auth } = NextAuth(authConfig);
 
 export default auth(async (req) => {
   const isLoggedIn = Boolean(req.auth);

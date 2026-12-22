@@ -22,6 +22,13 @@ export interface SecurityPolicyState {
   auditLogs: boolean;
 }
 
+export interface UserAccountRecord {
+  email: string;
+  name: string;
+  passwordHash: string;
+  createdAt: string;
+}
+
 export interface DashboardSnapshot {
   projects: ProjectItem[];
   announcements: AnnouncementItem[];
@@ -153,6 +160,12 @@ function getSqliteDb(): DatabaseSync {
       secret TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS accounts (
+      email TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      password_hash TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
   `);
 
   sqliteInstance = db;
@@ -277,4 +290,53 @@ export async function listEnrolledTotpEmails(): Promise<string[]> {
   const db = getSqliteDb();
   const rows = db.prepare("SELECT email FROM totp_secrets").all() as Array<{ email?: string }>;
   return rows.map((r) => String(r.email ?? "").toLowerCase()).filter(Boolean);
+}
+
+export async function getUserAccount(email: string): Promise<UserAccountRecord | null> {
+  const normalized = email.trim().toLowerCase();
+  if (shouldUseFirestore()) {
+    const doc = await getFirestoreDb().collection("zerobots_accounts").doc(normalized).get();
+    if (!doc.exists) return null;
+    return doc.data() as UserAccountRecord;
+  }
+  const db = getSqliteDb();
+  const row = db
+    .prepare("SELECT email, name, password_hash, created_at FROM accounts WHERE email = ?")
+    .get(normalized) as
+    | { email: string; name: string; password_hash: string; created_at: string }
+    | undefined;
+  if (!row) return null;
+  return {
+    email: row.email,
+    name: row.name,
+    passwordHash: row.password_hash,
+    createdAt: row.created_at,
+  };
+}
+
+export async function createUserAccount(record: UserAccountRecord): Promise<void> {
+  const normalized = record.email.trim().toLowerCase();
+  if (shouldUseFirestore()) {
+    await getFirestoreDb()
+      .collection("zerobots_accounts")
+      .doc(normalized)
+      .set({ ...record, email: normalized });
+    return;
+  }
+  const db = getSqliteDb();
+  db.prepare(
+    "INSERT INTO accounts (email, name, password_hash, created_at) VALUES (?, ?, ?, ?)"
+  ).run(normalized, record.name, record.passwordHash, record.createdAt);
+}
+
+export async function countUserAccounts(): Promise<number> {
+  if (shouldUseFirestore()) {
+    const docs = await getFirestoreDb().collection("zerobots_accounts").listDocuments();
+    return docs.length;
+  }
+  const db = getSqliteDb();
+  const row = db.prepare("SELECT COUNT(*) as total FROM accounts").get() as
+    | { total?: number }
+    | undefined;
+  return Number(row?.total ?? 0);
 }

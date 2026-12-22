@@ -25,9 +25,9 @@ env:
     value: "true"
     availability:
       - RUNTIME
-  # Set to "false" once you configure AUTH_GOOGLE_ID / AUTH_GOOGLE_SECRET secrets
+  # Set to "true" ONLY if you want a temporary Demo Skip button on 2FA
   - variable: ENABLE_DEMO_LOGIN
-    value: "true"
+    value: "false"
     availability:
       - RUNTIME
   - variable: AUTH_SECRET

@@ -1,8 +1,19 @@
-import NextAuth, { type NextAuthConfig } from "next-auth";
+import NextAuth, { CredentialsSignin, type NextAuthConfig } from "next-auth";
 import Credentials from "next-auth/providers/credentials";
 import Google from "next-auth/providers/google";
 import MicrosoftEntraID from "next-auth/providers/microsoft-entra-id";
+import { authConfig } from "@/auth.config";
+import { getDashboardSnapshot, getUserAccount } from "@/lib/db";
+import { verifyPassword } from "@/lib/password";
 import type { EmployeeRole } from "@/types/next-auth";
+
+class PendingApprovalError extends CredentialsSignin {
+  code = "pending_approval";
+}
+
+class SuspendedAccountError extends CredentialsSignin {
+  code = "suspended_account";
+}
 
 function parseEmailList(raw: string | undefined): Set<string> {
   return new Set(
@@ -13,7 +24,7 @@ function parseEmailList(raw: string | undefined): Set<string> {
   );
 }
 
-function resolveRole(email?: string | null): EmployeeRole {
+function resolveFallbackRole(email?: string | null): EmployeeRole {
   const normalized = email?.trim().toLowerCase() ?? "";
   if (parseEmailList(process.env.ADMIN_EMAILS).has(normalized)) return "admin";
   if (parseEmailList(process.env.MANAGER_EMAILS).has(normalized)) return "manager";
@@ -36,7 +47,6 @@ if (process.env.AUTH_GOOGLE_ID && process.env.AUTH_GOOGLE_SECRET) {
       clientSecret: process.env.AUTH_GOOGLE_SECRET,
       authorization: {
         params: {
-          // Hints Google Workspace to default to your company domain
           hd: process.env.ALLOWED_EMAIL_DOMAIN || undefined,
           prompt: "select_account",
         },
@@ -55,58 +65,61 @@ if (process.env.AUTH_MICROSOFT_ENTRA_ID_ID && process.env.AUTH_MICROSOFT_ENTRA_I
   );
 }
 
-if (process.env.ENABLE_DEMO_LOGIN === "true") {
-  providers.push(
-    Credentials({
-      id: "demo",
-      name: "Company Email (Demo Preview)",
-      credentials: {
-        email: { label: "Work Email", type: "email", placeholder: "alex@yourcompany.com" },
-        role: { label: "Role", type: "text" },
-      },
-      async authorize(credentials) {
-        const email = typeof credentials?.email === "string" ? credentials.email.trim().toLowerCase() : "";
-        if (!email || !isAllowedCompanyEmail(email)) {
-          return null;
-        }
-        const namePart = email.split("@")[0].replace(/[._-]/g, " ");
-        const displayName = namePart.replace(/\b\w/g, (c) => c.toUpperCase());
-        const requestedRole = credentials?.role;
-        const role: EmployeeRole =
-          requestedRole === "admin" || requestedRole === "manager" || requestedRole === "employee"
-            ? requestedRole
-            : resolveRole(email);
+providers.push(
+  Credentials({
+    id: "credentials",
+    name: "Email & Password",
+    credentials: {
+      email: { label: "Work Email", type: "email" },
+      password: { label: "Password", type: "password" },
+    },
+    async authorize(credentials) {
+      const email =
+        typeof credentials?.email === "string" ? credentials.email.trim().toLowerCase() : "";
+      const password = typeof credentials?.password === "string" ? credentials.password : "";
+      if (!email || !password) return null;
 
-        return {
-          id: email,
-          email,
-          name: displayName || "Company Employee",
-          role,
-        };
-      },
-    })
-  );
-}
+      const account = await getUserAccount(email);
+      if (!account || !verifyPassword(password, account.passwordHash)) {
+        return null;
+      }
+
+      const snapshot = await getDashboardSnapshot();
+      const employee = snapshot.employees.find((e) => e.email.toLowerCase() === email);
+
+      if (employee?.verificationStatus === "suspended") {
+        throw new SuspendedAccountError();
+      }
+      if (!employee || employee.verificationStatus === "pending") {
+        throw new PendingApprovalError();
+      }
+
+      return {
+        id: employee.id,
+        email,
+        name: employee.name || account.name,
+        role: employee.role,
+        department: employee.department,
+      };
+    },
+  })
+);
 
 export const { handlers, auth, signIn, signOut } = NextAuth({
+  ...authConfig,
   providers,
-  pages: {
-    signIn: "/login",
-  },
-  session: {
-    strategy: "jwt",
-  },
   callbacks: {
+    ...authConfig.callbacks,
     async signIn({ account, profile, user }) {
-      // Demo credentials provider already validates company email in authorize()
-      if (account?.provider === "demo") {
+      if (account?.provider === "credentials") {
         return true;
       }
 
-      // Enforce verified work email from Google or Microsoft Entra ID
-      const email = profile?.email ?? user?.email;
+      const email = (profile?.email ?? user?.email)?.trim().toLowerCase();
       const emailVerified =
-        account?.provider === "google" ? Boolean((profile as { email_verified?: boolean })?.email_verified) : true;
+        account?.provider === "google"
+          ? Boolean((profile as { email_verified?: boolean })?.email_verified)
+          : true;
 
       if (!emailVerified || !isAllowedCompanyEmail(email)) {
         return false;
@@ -116,17 +129,18 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
     },
     async jwt({ token, user }) {
       if (user) {
-        const customUser = user as { role?: EmployeeRole };
-        token.role = customUser.role ?? resolveRole(user.email);
+        const customUser = user as { role?: EmployeeRole; department?: string };
+        token.role = customUser.role ?? resolveFallbackRole(user.email);
+        token.department = customUser.department ?? "Robotics";
       } else if (!token.role) {
-        token.role = resolveRole(token.email);
+        token.role = resolveFallbackRole(token.email);
       }
       return token;
     },
     async session({ session, token }) {
       if (session.user) {
         session.user.role = (token.role as EmployeeRole) ?? "employee";
-        session.user.department = "Operations";
+        session.user.department = (token.department as string) ?? "Robotics";
       }
       return session;
     },
