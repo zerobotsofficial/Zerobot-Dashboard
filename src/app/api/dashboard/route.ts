@@ -6,8 +6,10 @@ import {
   deleteTotpSecret,
   getDashboardSnapshot,
   getUserAccount,
+  listEnrolledTotpEmails,
   resetDashboardSnapshot,
   updateDashboardSnapshot,
+  updateUserAccountIdentity,
   type DashboardSnapshot,
 } from "@/lib/db";
 import { hashPassword } from "@/lib/password";
@@ -102,4 +104,115 @@ export async function PATCH(req: Request) {
   });
 
   return NextResponse.json(updated);
+}
+
+export async function PUT(req: Request) {
+  const session = await auth();
+  const actorEmail = session?.user?.email?.toLowerCase() ?? "";
+  if (!actorEmail || (session?.user?.role !== "admin" && !isPermanentAdminEmail(actorEmail))) {
+    return NextResponse.json({ error: "Admin access required" }, { status: 403 });
+  }
+
+  const body = (await req.json().catch(() => ({}))) as {
+    employeeId?: string;
+    patch?: Partial<EmployeeItem>;
+    newPassword?: string;
+  };
+
+  const employeeId = String(body.employeeId ?? "");
+  const patch = body.patch ?? {};
+  const newPassword = String(body.newPassword ?? "");
+
+  if (!employeeId) {
+    return NextResponse.json({ error: "Employee ID is required." }, { status: 400 });
+  }
+  if (newPassword && newPassword.length < 8) {
+    return NextResponse.json(
+      { error: "New password must be at least 8 characters long." },
+      { status: 400 }
+    );
+  }
+
+  const snapshot = await getDashboardSnapshot();
+  const existing = snapshot.employees.find((e) => e.id === employeeId);
+  if (!existing) {
+    return NextResponse.json({ error: "Employee not found." }, { status: 404 });
+  }
+
+  const permanentAdmin = isPermanentAdminEmail(existing.email);
+  const oldEmail = existing.email.trim().toLowerCase();
+  const nextEmail = permanentAdmin
+    ? oldEmail
+    : String(patch.email ?? oldEmail).trim().toLowerCase();
+  const nextName = String(patch.name ?? existing.name).trim();
+  const nextCode = String(patch.employeeCode ?? existing.employeeCode).trim();
+
+  if (!nextName || !nextCode || !nextEmail || !nextEmail.includes("@")) {
+    return NextResponse.json(
+      { error: "Valid name, User ID, and email are required." },
+      { status: 400 }
+    );
+  }
+
+  const duplicateCode = snapshot.employees.some(
+    (e) => e.id !== employeeId && e.employeeCode.trim().toLowerCase() === nextCode.toLowerCase()
+  );
+  if (duplicateCode) {
+    return NextResponse.json(
+      { error: `User ID "${nextCode}" is already assigned to another member.` },
+      { status: 409 }
+    );
+  }
+
+  if (nextEmail !== oldEmail) {
+    const duplicateEmpEmail = snapshot.employees.some(
+      (e) => e.id !== employeeId && e.email.trim().toLowerCase() === nextEmail
+    );
+    const duplicateAccount = await getUserAccount(nextEmail);
+    if (duplicateEmpEmail || duplicateAccount) {
+      return NextResponse.json(
+        { error: `Login email "${nextEmail}" is already in use.` },
+        { status: 409 }
+      );
+    }
+  }
+
+  await updateUserAccountIdentity({
+    oldEmail,
+    newEmail: nextEmail,
+    newName: nextName,
+    newPasswordHash: newPassword ? hashPassword(newPassword) : undefined,
+  });
+
+  const nextAcksByEmail = { ...(snapshot.acksByEmail ?? {}) };
+  if (nextEmail !== oldEmail && nextAcksByEmail[oldEmail]) {
+    nextAcksByEmail[nextEmail] = nextAcksByEmail[oldEmail];
+    delete nextAcksByEmail[oldEmail];
+  }
+
+  const nextEmployees = snapshot.employees.map((e) =>
+    e.id === employeeId
+      ? {
+          ...e,
+          ...patch,
+          name: nextName,
+          employeeCode: nextCode,
+          email: nextEmail,
+          role: permanentAdmin ? ("admin" as const) : (patch.role ?? e.role),
+          verificationStatus: permanentAdmin
+            ? ("verified" as const)
+            : (patch.verificationStatus ?? e.verificationStatus),
+          reportsTo: permanentAdmin ? null : (patch.reportsTo !== undefined ? patch.reportsTo : e.reportsTo),
+          department: permanentAdmin ? "Unassigned" : (patch.department ?? e.department),
+        }
+      : e
+  );
+
+  const updated = await updateDashboardSnapshot({
+    employees: nextEmployees,
+    acksByEmail: nextAcksByEmail,
+  });
+  const enrolledTotpEmails = await listEnrolledTotpEmails();
+
+  return NextResponse.json({ snapshot: updated, enrolledTotpEmails });
 }

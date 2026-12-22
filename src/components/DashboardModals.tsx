@@ -2,8 +2,11 @@
 
 import { useEffect, useState } from "react";
 import Modal from "@/components/Modal";
+import ReportsToOptions from "@/components/ReportsToOptions";
 import {
+  formatEmployeeRoleLabel,
   formatShortDate,
+  inferSystemRoleFromLabel,
   isPermanentAdminEmail,
   parseTaskDate,
   type AnnouncementItem,
@@ -129,7 +132,7 @@ export function AssignTaskModal({
             >
               {optionsList.map((emp) => (
                 <option key={emp.id} value={emp.id}>
-                  {emp.name} — {emp.title}
+                  {emp.name} — {formatEmployeeRoleLabel(emp)}
                 </option>
               ))}
             </select>
@@ -439,14 +442,14 @@ export function NewEmployeeModal({
   employeeCount,
   allowedDomain,
   teams,
-  teamLeads,
+  employees,
   onClose,
   onCreate,
 }: {
   employeeCount: number;
   allowedDomain: string;
   teams: TeamItem[];
-  teamLeads: EmployeeItem[];
+  employees: EmployeeItem[];
   onClose: () => void;
   onCreate: (emp: EmployeeItem, password: string) => void;
 }) {
@@ -458,6 +461,7 @@ export function NewEmployeeModal({
           e.preventDefault();
           const fd = new FormData(e.currentTarget);
           const reportsToRaw = String(fd.get("reportsTo") || "");
+          const typedRoleLabel = String(fd.get("roleLabel") || "Employee").trim();
           onCreate(
             {
               id: `e-${Date.now()}`,
@@ -467,9 +471,10 @@ export function NewEmployeeModal({
               name: String(fd.get("name") || "").trim(),
               email: String(fd.get("email") || "").trim().toLowerCase(),
               phone: String(fd.get("phone") || "").trim(),
-              title: String(fd.get("title") || "Team Member").trim(),
+              title: String(fd.get("title") || typedRoleLabel).trim(),
               department: String(fd.get("department") || teams[0]?.name || "Unassigned"),
-              role: fd.get("role") as EmployeeItem["role"],
+              role: inferSystemRoleFromLabel(typedRoleLabel),
+              roleLabel: typedRoleLabel || "Employee",
               location: String(fd.get("location") || "HQ Lab").trim(),
               joinedDate: new Date().toISOString().slice(0, 10),
               verificationStatus: fd.get("verificationStatus") as VerificationStatus,
@@ -541,37 +546,22 @@ export function NewEmployeeModal({
             </select>
           </label>
           <label className="form-group">
-            <span>Role</span>
-            <select className="input-field" name="role" defaultValue="employee">
-              <option value="employee">Employee</option>
-              <option value="manager">Team Lead (Manager)</option>
-              <option value="admin">Admin</option>
-            </select>
+            <span>Account Role (Type Role)</span>
+            <input
+              className="input-field"
+              type="text"
+              name="roleLabel"
+              defaultValue="Employee"
+              placeholder="e.g. Executive, CEO, Manager, Employee"
+              required
+            />
           </label>
         </div>
         <div className="form-grid-two">
           <label className="form-group">
-            <span>Reports To (Executive / Manager)</span>
-            <select className="input-field" name="reportsTo" defaultValue={teamLeads[0]?.id ?? ""}>
-              <option value="">Top Level (No Manager)</option>
-              <optgroup label="Executive / CEO">
-                {teamLeads
-                  .filter((lead) => lead.role === "admin")
-                  .map((lead) => (
-                    <option key={lead.id} value={lead.id}>
-                      {lead.name} ({lead.title})
-                    </option>
-                  ))}
-              </optgroup>
-              <optgroup label="Managers / Team Leads">
-                {teamLeads
-                  .filter((lead) => lead.role === "manager")
-                  .map((lead) => (
-                    <option key={lead.id} value={lead.id}>
-                      {lead.name} ({lead.department})
-                    </option>
-                  ))}
-              </optgroup>
+            <span>Reports To (Zerobots / Executive / Manager)</span>
+            <select className="input-field" name="reportsTo" defaultValue={employees[0]?.id ?? ""}>
+              <ReportsToOptions employees={employees} />
             </select>
           </label>
           <label className="form-group">
@@ -603,7 +593,7 @@ export function EditEmployeeModal({
   employee,
   isAdmin,
   teams,
-  teamLeads,
+  employees,
   openTaskCount,
   canAssignToEmployee,
   onClose,
@@ -613,13 +603,14 @@ export function EditEmployeeModal({
   employee: EmployeeItem;
   isAdmin: boolean;
   teams: TeamItem[];
-  teamLeads: EmployeeItem[];
+  employees: EmployeeItem[];
   openTaskCount: number;
   canAssignToEmployee: boolean;
   onClose: () => void;
-  onSave: (patch: Partial<EmployeeItem>) => void;
+  onSave: (patch: Partial<EmployeeItem>, newPassword?: string) => void | Promise<void>;
   onAssignTask: () => void;
 }) {
+  const permanentAdmin = isPermanentAdminEmail(employee.email);
   return (
     <Modal title={`${employee.name} (${employee.employeeCode})`} onClose={onClose}>
       {isAdmin ? (
@@ -628,26 +619,80 @@ export function EditEmployeeModal({
           onSubmit={(e) => {
             e.preventDefault();
             const fd = new FormData(e.currentTarget);
-            const permanentAdmin = isPermanentAdminEmail(employee.email);
-            onSave({
-              title: String(fd.get("title") || "").trim(),
-              phone: String(fd.get("phone") || "").trim(),
-              location: String(fd.get("location") || "").trim(),
-              department: String(fd.get("department") || employee.department),
-              role: permanentAdmin
-                ? "admin"
-                : (fd.get("role") as EmployeeItem["role"]),
-              reportsTo: String(fd.get("reportsTo") || "") || null,
-              verificationStatus: permanentAdmin
-                ? "verified"
-                : (fd.get("verificationStatus") as VerificationStatus),
-              twoFactorEnforced: fd.get("twoFactorEnforced") === "true",
-            });
+            const newPassword = String(fd.get("newPassword") || "");
+            const typedRoleLabel = String(
+              fd.get("roleLabel") || formatEmployeeRoleLabel(employee)
+            ).trim();
+            void onSave(
+              {
+                name: String(fd.get("name") || employee.name).trim(),
+                employeeCode: String(fd.get("employeeCode") || employee.employeeCode).trim(),
+                email: permanentAdmin
+                  ? employee.email
+                  : String(fd.get("email") || employee.email).trim().toLowerCase(),
+                title: String(fd.get("title") || "").trim(),
+                phone: String(fd.get("phone") || "").trim(),
+                location: String(fd.get("location") || "").trim(),
+                department: permanentAdmin
+                  ? "Unassigned"
+                  : String(fd.get("department") || employee.department),
+                role: permanentAdmin
+                  ? "admin"
+                  : inferSystemRoleFromLabel(typedRoleLabel),
+                roleLabel: permanentAdmin ? "Admin" : typedRoleLabel || "Employee",
+                reportsTo: permanentAdmin ? null : String(fd.get("reportsTo") || "") || null,
+                verificationStatus: permanentAdmin
+                  ? "verified"
+                  : (fd.get("verificationStatus") as VerificationStatus),
+                twoFactorEnforced: fd.get("twoFactorEnforced") === "true",
+              },
+              newPassword || undefined
+            );
           }}
         >
           <p className="subtitle">
-            {employee.email} • Joined {employee.joinedDate}
+            Joined {employee.joinedDate}
+            {permanentAdmin ? " • Permanent Top-Level System Admin (No Team)" : ""}
           </p>
+          <div className="form-grid-two">
+            <label className="form-group">
+              <span>Full Name</span>
+              <input className="input-field" name="name" defaultValue={employee.name} required />
+            </label>
+            <label className="form-group">
+              <span>User ID (Employee Code)</span>
+              <input
+                className="input-field"
+                name="employeeCode"
+                defaultValue={employee.employeeCode}
+                required
+              />
+            </label>
+          </div>
+          <div className="form-grid-two">
+            <label className="form-group">
+              <span>Login Email</span>
+              <input
+                className="input-field"
+                type="email"
+                name="email"
+                defaultValue={employee.email}
+                disabled={permanentAdmin}
+                required
+              />
+            </label>
+            <label className="form-group">
+              <span>New Password (Optional)</span>
+              <input
+                className="input-field"
+                type="password"
+                name="newPassword"
+                minLength={8}
+                placeholder="Leave blank to keep current"
+                autoComplete="new-password"
+              />
+            </label>
+          </div>
           <div className="form-grid-two">
             <label className="form-group">
               <span>Position (Title)</span>
@@ -655,15 +700,21 @@ export function EditEmployeeModal({
             </label>
             <label className="form-group">
               <span>Department / Team</span>
-              <select className="input-field" name="department" defaultValue={employee.department}>
-                {(teams.length === 0 || employee.department === "Unassigned") && (
-                  <option value="Unassigned">No Team (Unassigned)</option>
+              <select
+                className="input-field"
+                name="department"
+                defaultValue={permanentAdmin ? "Unassigned" : employee.department}
+                disabled={permanentAdmin}
+              >
+                {(permanentAdmin || teams.length === 0 || employee.department === "Unassigned") && (
+                  <option value="Unassigned">No Team (Top Level / Unassigned)</option>
                 )}
-                {teams.map((t) => (
-                  <option key={t.id} value={t.name}>
-                    {t.name}
-                  </option>
-                ))}
+                {!permanentAdmin &&
+                  teams.map((t) => (
+                    <option key={t.id} value={t.name}>
+                      {t.name}
+                    </option>
+                  ))}
               </select>
             </label>
           </div>
@@ -679,40 +730,26 @@ export function EditEmployeeModal({
           </div>
           <div className="form-grid-two">
             <label className="form-group">
-              <span>Account Role</span>
-              <select
+              <span>Account Role (Type Role)</span>
+              <input
                 className="input-field"
-                name="role"
-                defaultValue={isPermanentAdminEmail(employee.email) ? "admin" : employee.role}
-                disabled={isPermanentAdminEmail(employee.email)}
-              >
-                <option value="employee">Employee</option>
-                <option value="manager">Team Lead (Manager)</option>
-                <option value="admin">Admin</option>
-              </select>
+                type="text"
+                name="roleLabel"
+                defaultValue={permanentAdmin ? "Admin" : formatEmployeeRoleLabel(employee)}
+                disabled={permanentAdmin}
+                placeholder="e.g. Executive, CEO, Manager, Employee"
+                required
+              />
             </label>
             <label className="form-group">
-              <span>Reports To (Executive / Manager)</span>
-              <select className="input-field" name="reportsTo" defaultValue={employee.reportsTo ?? ""}>
-                <option value="">Top Level (No Manager)</option>
-                <optgroup label="Executive / CEO">
-                  {teamLeads
-                    .filter((lead) => lead.role === "admin" && lead.id !== employee.id)
-                    .map((lead) => (
-                      <option key={lead.id} value={lead.id}>
-                        {lead.name} ({lead.title})
-                      </option>
-                    ))}
-                </optgroup>
-                <optgroup label="Managers / Team Leads">
-                  {teamLeads
-                    .filter((lead) => lead.role === "manager" && lead.id !== employee.id)
-                    .map((lead) => (
-                      <option key={lead.id} value={lead.id}>
-                        {lead.name} ({lead.department})
-                      </option>
-                    ))}
-                </optgroup>
+              <span>Reports To (Zerobots / Executive / Manager)</span>
+              <select
+                className="input-field"
+                name="reportsTo"
+                defaultValue={permanentAdmin ? "" : employee.reportsTo ?? ""}
+                disabled={permanentAdmin}
+              >
+                <ReportsToOptions employees={employees} excludeEmployeeId={employee.id} />
               </select>
             </label>
           </div>
@@ -722,10 +759,8 @@ export function EditEmployeeModal({
               <select
                 className="input-field"
                 name="verificationStatus"
-                defaultValue={
-                  isPermanentAdminEmail(employee.email) ? "verified" : employee.verificationStatus
-                }
-                disabled={isPermanentAdminEmail(employee.email)}
+                defaultValue={permanentAdmin ? "verified" : employee.verificationStatus}
+                disabled={permanentAdmin}
               >
                 <option value="pending">Pending Verification</option>
                 <option value="verified">Verified</option>
@@ -751,7 +786,7 @@ export function EditEmployeeModal({
               </button>
             )}
             <button type="submit" className="btn btn-primary">
-              Save Position &amp; Account
+              Save Account &amp; Position
             </button>
           </div>
         </form>
@@ -782,6 +817,134 @@ export function EditEmployeeModal({
             </button>
           </div>
         </div>
+      )}
+    </Modal>
+  );
+}
+
+export function AssignOrgMemberModal({
+  employees,
+  teams,
+  onClose,
+  onAssign,
+}: {
+  employees: EmployeeItem[];
+  teams: TeamItem[];
+  onClose: () => void;
+  onAssign: (empId: string, patch: Partial<EmployeeItem>) => void;
+}) {
+  const candidates = employees.filter((e) => !isPermanentAdminEmail(e.email));
+  const [selectedId, setSelectedId] = useState(candidates[0]?.id ?? "");
+  const chosen = candidates.find((c) => c.id === selectedId) ?? candidates[0];
+  const defaultAdminId = employees.find((l) => l.role === "admin")?.id ?? "";
+
+  return (
+    <Modal title="Assign Person to Org Chart" onClose={onClose}>
+      {candidates.length === 0 ? (
+        <div className="modal-form">
+          <div className="org-empty">
+            No registered members available yet. Once someone registers (or is added in Admin Console),
+            you can assign their role and place them below Admin here.
+          </div>
+          <div className="modal-footer">
+            <button type="button" className="btn btn-secondary" onClick={onClose}>
+              Close
+            </button>
+          </div>
+        </div>
+      ) : (
+        <form
+          className="modal-form"
+          key={chosen?.id}
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!chosen) return;
+            const fd = new FormData(e.currentTarget);
+            const typedRoleLabel = String(
+              fd.get("roleLabel") || formatEmployeeRoleLabel(chosen)
+            ).trim();
+            onAssign(chosen.id, {
+              title: String(fd.get("title") || chosen.title).trim(),
+              role: inferSystemRoleFromLabel(typedRoleLabel),
+              roleLabel: typedRoleLabel || "Employee",
+              department: String(fd.get("department") || "Unassigned"),
+              reportsTo: String(fd.get("reportsTo") || "") || null,
+              verificationStatus: "verified",
+            });
+          }}
+        >
+          <label className="form-group">
+            <span>Select Registered Person</span>
+            <select
+              className="input-field"
+              value={chosen?.id ?? ""}
+              onChange={(e) => setSelectedId(e.target.value)}
+            >
+              {candidates.map((emp) => (
+                <option key={emp.id} value={emp.id}>
+                  {emp.name} ({emp.employeeCode} • {emp.email} • {emp.verificationStatus})
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="form-grid-two">
+            <label className="form-group">
+              <span>Account Role (Type Role)</span>
+              <input
+                className="input-field"
+                type="text"
+                name="roleLabel"
+                defaultValue={chosen ? formatEmployeeRoleLabel(chosen) : "Executive"}
+                placeholder="e.g. Executive, CEO, Manager, Employee"
+                required
+              />
+            </label>
+            <label className="form-group">
+              <span>Position / Title</span>
+              <input
+                className="input-field"
+                name="title"
+                defaultValue={chosen?.title || "Executive"}
+                required
+              />
+            </label>
+          </div>
+          <div className="form-grid-two">
+            <label className="form-group">
+              <span>Reports To (Zerobots / Executive / Manager)</span>
+              <select
+                className="input-field"
+                name="reportsTo"
+                defaultValue={chosen?.reportsTo ?? defaultAdminId}
+              >
+                <ReportsToOptions employees={employees} excludeEmployeeId={chosen?.id} />
+              </select>
+            </label>
+            <label className="form-group">
+              <span>Team</span>
+              <select
+                className="input-field"
+                name="department"
+                defaultValue={chosen?.department ?? "Unassigned"}
+              >
+                <option value="Unassigned">No Team (Unassigned)</option>
+                {teams.map((t) => (
+                  <option key={t.id} value={t.name}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <div className="modal-footer">
+            <button type="button" className="btn btn-secondary" onClick={onClose}>
+              Cancel
+            </button>
+            <button type="submit" className="btn btn-primary">
+              Confirm &amp; Place in Org Chart
+            </button>
+          </div>
+        </form>
       )}
     </Modal>
   );

@@ -2,6 +2,7 @@
 
 import {
   evaluateTaskPoints,
+  formatEmployeeRoleLabel,
   type EmployeeItem,
   type TaskItem,
   type TeamItem,
@@ -306,7 +307,7 @@ export default function ProgressView({
                     </td>
                     <td>
                       <strong>{row.emp.name}</strong>
-                      <div className="card-sub">{row.emp.title}</div>
+                      <div className="card-sub">{formatEmployeeRoleLabel(row.emp)}</div>
                     </td>
                     <td>{row.emp.department}</td>
                     <td>

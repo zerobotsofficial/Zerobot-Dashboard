@@ -1,7 +1,10 @@
 "use client";
 
 import { useState } from "react";
+import ReportsToOptions from "@/components/ReportsToOptions";
 import {
+  formatEmployeeRoleLabel,
+  inferSystemRoleFromLabel,
   isPermanentAdminEmail,
   type DepartmentName,
   type EmployeeItem,
@@ -65,7 +68,7 @@ export default function AdminConsole({
 
   const [draftLead, setDraftLead] = useState<Record<string, string>>({});
   const [draftDept, setDraftDept] = useState<Record<string, DepartmentName>>({});
-  const [draftRole, setDraftRole] = useState<Record<string, EmployeeItem["role"]>>({});
+  const [draftRole, setDraftRole] = useState<Record<string, string>>({});
   const [accountFilter, setAccountFilter] = useState<"all" | VerificationStatus>("all");
 
   const [showTeamForm, setShowTeamForm] = useState(false);
@@ -143,7 +146,7 @@ export default function AdminConsole({
                     <optgroup label="Employees (Promotes to Team Lead)">
                       {verifiedNonLeadEmployees.map((emp) => (
                         <option key={emp.id} value={emp.id}>
-                          {emp.name} — {emp.title} (Promote to Team Lead)
+                          {emp.name} — {formatEmployeeRoleLabel(emp)} (Promote to Team Lead)
                         </option>
                       ))}
                     </optgroup>
@@ -288,7 +291,7 @@ export default function AdminConsole({
               <thead>
                 <tr>
                   <th>New Employee</th>
-                  <th>Position &amp; Team</th>
+                  <th>Team</th>
                   <th>Account Role</th>
                   <th>Reports To</th>
                   <th>Confirmation</th>
@@ -298,8 +301,10 @@ export default function AdminConsole({
                 {pendingEmployees.map((emp) => {
                   const chosenLead = draftLead[emp.id] ?? emp.reportsTo ?? defaultLeadId;
                   const chosenDept = draftDept[emp.id] ?? emp.department ?? "Unassigned";
-                  const chosenRole = draftRole[emp.id] ?? emp.role;
-                  const assignedLeadObj = teamLeads.find((l) => l.id === chosenLead);
+                  const chosenRoleLabel =
+                    draftRole[emp.id] ?? formatEmployeeRoleLabel(emp);
+                  const chosenSystemRole = inferSystemRoleFromLabel(chosenRoleLabel);
+                  const assignedLeadObj = employees.find((l) => l.id === chosenLead);
 
                   return (
                     <tr key={emp.id}>
@@ -312,10 +317,8 @@ export default function AdminConsole({
                         </div>
                       </td>
                       <td>
-                        <div>{emp.title}</div>
                         <select
                           className="compact-select"
-                          style={{ marginTop: "4px" }}
                           value={chosenDept}
                           aria-label={`Team for ${emp.name}`}
                           onChange={(e) =>
@@ -336,21 +339,20 @@ export default function AdminConsole({
                         </select>
                       </td>
                       <td>
-                        <select
+                        <input
+                          type="text"
                           className="compact-select"
-                          value={chosenRole}
-                          aria-label={`Role for ${emp.name}`}
+                          style={{ minWidth: "150px" }}
+                          value={chosenRoleLabel}
+                          placeholder="e.g. Executive, CEO, Manager, Employee"
+                          aria-label={`Account role for ${emp.name}`}
                           onChange={(e) =>
                             setDraftRole((prev) => ({
                               ...prev,
-                              [emp.id]: e.target.value as EmployeeItem["role"],
+                              [emp.id]: e.target.value,
                             }))
                           }
-                        >
-                          <option value="employee">Employee</option>
-                          <option value="manager">Manager</option>
-                          <option value="admin">Admin</option>
-                        </select>
+                        />
                       </td>
                       <td>
                         <select
@@ -361,14 +363,7 @@ export default function AdminConsole({
                             setDraftLead((prev) => ({ ...prev, [emp.id]: e.target.value }))
                           }
                         >
-                          <option value="">Top Level (No Manager)</option>
-                          {teamLeads
-                            .filter((lead) => lead.id !== emp.id)
-                            .map((lead) => (
-                              <option key={lead.id} value={lead.id}>
-                                {lead.name} ({lead.department})
-                              </option>
-                            ))}
+                          <ReportsToOptions employees={employees} excludeEmployeeId={emp.id} />
                         </select>
                       </td>
                       <td>
@@ -383,9 +378,14 @@ export default function AdminConsole({
                                   verificationStatus: "verified",
                                   reportsTo: chosenLead || null,
                                   department: chosenDept,
-                                  role: chosenRole,
+                                  role: chosenSystemRole,
+                                  roleLabel: chosenRoleLabel.trim() || "Employee",
+                                  title:
+                                    emp.title === "Team Member" && chosenRoleLabel.trim()
+                                      ? chosenRoleLabel.trim()
+                                      : emp.title,
                                 },
-                                `Confirmed ${emp.name} under ${assignedLeadObj?.name ?? "Top Level"}`
+                                `Confirmed ${emp.name} (${chosenRoleLabel.trim() || "Employee"}) under ${assignedLeadObj?.name ?? "Top Level"}`
                               )
                             }
                           >
@@ -438,9 +438,9 @@ export default function AdminConsole({
             <thead>
               <tr>
                 <th>Employee</th>
-                <th>Position</th>
+                <th>Account Role</th>
                 <th>Team</th>
-                <th>Reports To (Executive / Manager)</th>
+                <th>Reports To (Zerobots / Executive / Manager)</th>
                 <th>Status &amp; 2FA</th>
                 <th>Actions</th>
               </tr>
@@ -457,10 +457,7 @@ export default function AdminConsole({
                       </div>
                     </td>
                     <td>
-                      <div>{emp.title}</div>
-                      <div className="card-sub">
-                        Role: {emp.role === "manager" ? "Team Lead" : emp.role}
-                      </div>
+                      <div>{formatEmployeeRoleLabel(emp)}</div>
                     </td>
                     <td>
                       <select
@@ -490,40 +487,26 @@ export default function AdminConsole({
                       </select>
                     </td>
                     <td>
-                      <select
-                        className="compact-select"
-                        value={emp.reportsTo ?? ""}
-                        aria-label={`Reports To for ${emp.name}`}
-                        onChange={(e) => {
-                          const nextLeadId = e.target.value || null;
-                          const nextLead = teamLeads.find((l) => l.id === nextLeadId);
-                          onConfirmEmployee(
-                            emp.id,
-                            { reportsTo: nextLeadId },
-                            `${emp.name} now reports to ${nextLead?.name ?? "Top Level"}`
-                          );
-                        }}
-                      >
-                        <option value="">Top Level (No Manager)</option>
-                        <optgroup label="Executive / CEO">
-                          {teamLeads
-                            .filter((lead) => lead.role === "admin" && lead.id !== emp.id)
-                            .map((lead) => (
-                              <option key={lead.id} value={lead.id}>
-                                {lead.name} ({lead.title})
-                              </option>
-                            ))}
-                        </optgroup>
-                        <optgroup label="Managers / Team Leads">
-                          {teamLeads
-                            .filter((lead) => lead.role === "manager" && lead.id !== emp.id)
-                            .map((lead) => (
-                              <option key={lead.id} value={lead.id}>
-                                {lead.name} ({lead.department})
-                              </option>
-                            ))}
-                        </optgroup>
-                      </select>
+                      {isPermanentAdminEmail(emp.email) ? (
+                        <span className="card-sub">Top Level (Admin)</span>
+                      ) : (
+                        <select
+                          className="compact-select"
+                          value={emp.reportsTo ?? ""}
+                          aria-label={`Reports To for ${emp.name}`}
+                          onChange={(e) => {
+                            const nextLeadId = e.target.value || null;
+                            const nextLead = employees.find((l) => l.id === nextLeadId);
+                            onConfirmEmployee(
+                              emp.id,
+                              { reportsTo: nextLeadId },
+                              `${emp.name} now reports to ${nextLead?.name ?? "Top Level"}`
+                            );
+                          }}
+                        >
+                          <ReportsToOptions employees={employees} excludeEmployeeId={emp.id} />
+                        </select>
+                      )}
                     </td>
                     <td>
                       <div className="row-actions" style={{ flexWrap: "wrap" }}>

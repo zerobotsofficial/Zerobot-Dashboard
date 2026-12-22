@@ -32,13 +32,42 @@ export interface EmployeeItem {
   email: string;
   phone: string;
   title: string;
-  role: "employee" | "manager" | "admin";
+  role: "employee" | "manager" | "executive" | "admin";
+  roleLabel?: string;
   department: string;
   location: string;
   joinedDate: string;
   verificationStatus: VerificationStatus;
   twoFactorEnforced: boolean;
   reportsTo: string | null;
+}
+
+export function inferSystemRoleFromLabel(
+  typedRole?: string | null
+): "employee" | "manager" | "executive" {
+  const val = (typedRole ?? "").trim().toLowerCase();
+  if (
+    /\b(exec|executive|ceo|founder|co-founder|coo|cto|cfo|president|director|vp)\b/i.test(
+      val
+    )
+  ) {
+    return "executive";
+  }
+  if (/\b(manager|lead|team lead|head|supervisor)\b/i.test(val)) {
+    return "manager";
+  }
+  return "employee";
+}
+
+export function formatEmployeeRoleLabel(
+  emp: Pick<EmployeeItem, "role" | "roleLabel">
+): string {
+  const custom = emp.roleLabel?.trim();
+  if (custom) return custom;
+  if (emp.role === "admin") return "Admin";
+  if (emp.role === "executive") return "Executive";
+  if (emp.role === "manager") return "Manager";
+  return "Employee";
 }
 
 export type DepartmentName = string;

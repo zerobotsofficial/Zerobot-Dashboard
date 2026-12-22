@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import AdminConsole from "@/components/AdminConsole";
 import {
+  AssignOrgMemberModal,
   AssignTaskModal,
   EditEmployeeModal,
   EditTaskModal,
@@ -93,6 +94,7 @@ export default function DashboardClient({
   const [showNewProjectModal, setShowNewProjectModal] = useState(false);
   const [showNewAnnouncementModal, setShowNewAnnouncementModal] = useState(false);
   const [showNewEmployeeModal, setShowNewEmployeeModal] = useState(false);
+  const [showAssignOrgModal, setShowAssignOrgModal] = useState(false);
   const [taskModalAssigneeId, setTaskModalAssigneeId] = useState<string | null>(null);
   const [taskModalTeam, setTaskModalTeam] = useState<DepartmentName>(
     initialSnapshot.teams[0]?.name ?? "Unassigned"
@@ -146,7 +148,8 @@ export default function DashboardClient({
     };
   }, []);
 
-  const canManage = user.role === "admin" || user.role === "manager";
+  const canManage =
+    user.role === "admin" || user.role === "executive" || user.role === "manager";
   const isAdmin = user.role === "admin";
   const isTeamLead = user.role === "manager";
 
@@ -164,7 +167,10 @@ export default function DashboardClient({
   const query = search.trim().toLowerCase();
 
   const teamLeads = useMemo(
-    () => employees.filter((e) => e.role === "manager" || e.role === "admin"),
+    () =>
+      employees.filter(
+        (e) => e.role === "manager" || e.role === "executive" || e.role === "admin"
+      ),
     [employees]
   );
 
@@ -175,7 +181,13 @@ export default function DashboardClient({
   const canAssignTo = (target: EmployeeItem): boolean => {
     if (target.verificationStatus !== "verified") return false;
     if (user.role === "admin") {
-      return target.role === "manager";
+      return target.role === "executive" || target.role === "manager";
+    }
+    if (user.role === "executive") {
+      return (
+        target.role === "manager" ||
+        Boolean(loggedInMember && target.reportsTo === loggedInMember.id)
+      );
     }
     if (user.role === "manager") {
       if (loggedInMember && loggedInMember.role === "manager") {
@@ -915,6 +927,15 @@ export default function DashboardClient({
                         </option>
                       ))}
                   </select>
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => setShowAssignOrgModal(true)}
+                    >
+                      + Assign People to Org
+                    </button>
+                  )}
                   {canManage && (
                     <button
                       type="button"
@@ -1263,7 +1284,7 @@ export default function DashboardClient({
           employeeCount={employees.length}
           allowedDomain={allowedDomain}
           teams={teams}
-          teamLeads={teamLeads}
+          employees={employees}
           onClose={() => setShowNewEmployeeModal(false)}
           onCreate={async (emp, password) => {
             const res = await fetch("/api/dashboard", {
@@ -1289,24 +1310,59 @@ export default function DashboardClient({
         />
       )}
 
+      {showAssignOrgModal && (
+        <AssignOrgMemberModal
+          employees={employees}
+          teams={teams}
+          onClose={() => setShowAssignOrgModal(false)}
+          onAssign={(empId, patch) => {
+            handleUpdateEmployee(
+              empId,
+              patch,
+              "Assigned member in Organizational Chart"
+            );
+            setShowAssignOrgModal(false);
+          }}
+        />
+      )}
+
       {editingEmployee && (
         <EditEmployeeModal
           employee={editingEmployee}
           isAdmin={isAdmin}
           teams={teams}
-          teamLeads={teamLeads}
+          employees={employees}
           openTaskCount={
             tasks.filter((t) => t.assigneeId === editingEmployee.id && t.status !== "Done").length
           }
           canAssignToEmployee={canAssignTo(editingEmployee)}
           onClose={() => setEditingEmployee(null)}
-          onSave={(patch) => {
-            handleUpdateEmployee(
-              editingEmployee.id,
-              patch,
-              `Saved ${editingEmployee.name}'s position & account info`
-            );
+          onSave={async (patch, newPassword) => {
+            const res = await fetch("/api/dashboard", {
+              method: "PUT",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                employeeId: editingEmployee.id,
+                patch,
+                newPassword,
+              }),
+            });
+            const data = (await res.json().catch(() => ({}))) as {
+              snapshot?: DashboardSnapshot;
+              enrolledTotpEmails?: string[];
+              error?: string;
+            };
+            if (!res.ok || !data.snapshot) {
+              notify(data.error ?? "Failed to save account updates");
+              return;
+            }
+            setEmployees(data.snapshot.employees);
+            setAcksByEmail(data.snapshot.acksByEmail ?? {});
+            if (Array.isArray(data.enrolledTotpEmails)) {
+              setEnrolledTotpEmails(data.enrolledTotpEmails);
+            }
             setEditingEmployee(null);
+            notify(`Saved ${patch.name ?? editingEmployee.name} (${patch.employeeCode ?? editingEmployee.employeeCode})`);
           }}
           onAssignTask={() => {
             const target = editingEmployee;

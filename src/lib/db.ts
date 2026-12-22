@@ -182,7 +182,15 @@ async function getSnapshotFirestore(): Promise<DashboardSnapshot> {
 function enforcePermanentAdmins(employees: EmployeeItem[]): EmployeeItem[] {
   return employees.map((emp) =>
     isPermanentAdminEmail(emp.email)
-      ? { ...emp, role: "admin", verificationStatus: "verified" }
+      ? {
+          ...emp,
+          role: "admin",
+          roleLabel: "Admin",
+          verificationStatus: "verified",
+          reportsTo: null,
+          department: "Unassigned",
+          title: emp.title === "Founder & Admin" || !emp.title ? "Admin" : emp.title,
+        }
       : emp
   );
 }
@@ -441,4 +449,66 @@ export async function countUserAccounts(): Promise<number> {
     | { total?: number }
     | undefined;
   return Number(row?.total ?? 0);
+}
+
+export async function updateUserAccountIdentity(params: {
+  oldEmail: string;
+  newEmail: string;
+  newName: string;
+  newPasswordHash?: string;
+}): Promise<void> {
+  const fromEmail = params.oldEmail.trim().toLowerCase();
+  const toEmail = params.newEmail.trim().toLowerCase();
+  const existing = await getUserAccount(fromEmail);
+  if (!existing) {
+    if (params.newPasswordHash) {
+      await createUserAccount({
+        email: toEmail,
+        name: params.newName.trim(),
+        passwordHash: params.newPasswordHash,
+        createdAt: new Date().toISOString(),
+      });
+    }
+    return;
+  }
+
+  const nextRecord: UserAccountRecord = {
+    email: toEmail,
+    name: params.newName.trim() || existing.name,
+    passwordHash: params.newPasswordHash || existing.passwordHash,
+    createdAt: existing.createdAt,
+  };
+
+  if (shouldUseFirestore()) {
+    const db = getFirestoreDb();
+    await db.collection("zerobots_accounts").doc(toEmail).set(nextRecord);
+    if (fromEmail !== toEmail) {
+      await db.collection("zerobots_accounts").doc(fromEmail).delete();
+      const oldTotp = await getTotpSecret(fromEmail);
+      if (oldTotp) {
+        await setTotpSecret(toEmail, oldTotp);
+        await deleteTotpSecret(fromEmail);
+      }
+    }
+    return;
+  }
+
+  const db = getSqliteDb();
+  if (fromEmail !== toEmail) {
+    db.prepare(
+      "INSERT OR REPLACE INTO accounts (email, name, password_hash, created_at) VALUES (?, ?, ?, ?)"
+    ).run(toEmail, nextRecord.name, nextRecord.passwordHash, nextRecord.createdAt);
+    db.prepare("DELETE FROM accounts WHERE email = ?").run(fromEmail);
+    const oldTotp = await getTotpSecret(fromEmail);
+    if (oldTotp) {
+      await setTotpSecret(toEmail, oldTotp);
+      await deleteTotpSecret(fromEmail);
+    }
+  } else {
+    db.prepare("UPDATE accounts SET name = ?, password_hash = ? WHERE email = ?").run(
+      nextRecord.name,
+      nextRecord.passwordHash,
+      toEmail
+    );
+  }
 }

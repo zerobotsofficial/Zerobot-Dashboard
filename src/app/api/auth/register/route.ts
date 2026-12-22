@@ -113,9 +113,12 @@ export async function POST(req: Request) {
         name,
         email,
         phone: "",
-        title: isPermanentOrConfiguredAdmin ? "Founder & Admin" : "Team Member",
+        title: isPermanentOrConfiguredAdmin ? "Admin" : "",
         role: isPermanentOrConfiguredAdmin ? "admin" : "employee",
-        department: snapshot.teams[0]?.name ?? "Unassigned",
+        roleLabel: isPermanentOrConfiguredAdmin ? "Admin" : "Employee",
+        department: isPermanentOrConfiguredAdmin
+          ? "Unassigned"
+          : snapshot.teams[0]?.name ?? "Unassigned",
         location: "HQ Lab",
         joinedDate: new Date().toISOString().slice(0, 10),
         verificationStatus,
