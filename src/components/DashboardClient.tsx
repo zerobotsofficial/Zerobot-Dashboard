@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import AdminConsole from "@/components/AdminConsole";
+import DailyTasksView from "@/components/DailyTasksView";
 import {
   AssignOrgMemberModal,
   AssignTaskModal,
@@ -22,6 +23,7 @@ import {
   formatEmployeeRoleLabel,
   formatShortDate,
   type AnnouncementItem,
+  type DailyTaskLog,
   type DepartmentName,
   type EmployeeItem,
   type ProjectItem,
@@ -35,6 +37,7 @@ type SectionId =
   | "overview"
   | "org"
   | "tasks"
+  | "daily"
   | "progress"
   | "projects"
   | "announcements"
@@ -85,6 +88,7 @@ export default function DashboardClient({
   const [employees, setEmployees] = useState<EmployeeItem[]>(initialSnapshot.employees);
   const [tasks, setTasks] = useState<TaskItem[]>(initialSnapshot.tasks);
   const [teams, setTeams] = useState<TeamItem[]>(initialSnapshot.teams);
+  const [dailyLogs, setDailyLogs] = useState<DailyTaskLog[]>(initialSnapshot.dailyLogs ?? []);
   const [policy, setPolicy] = useState<SecurityPolicyState>(initialSnapshot.policy);
   const [acksByEmail, setAcksByEmail] = useState<Record<string, string[]>>(
     initialSnapshot.acksByEmail ?? {}
@@ -133,6 +137,7 @@ export default function DashboardClient({
     setEmployees(snap.employees);
     setTasks(snap.tasks);
     setTeams(snap.teams);
+    setDailyLogs(snap.dailyLogs ?? []);
     setPolicy(snap.policy);
     setAcksByEmail(snap.acksByEmail ?? {});
   };
@@ -485,6 +490,7 @@ export default function DashboardClient({
     overview: "ZEROBOTS Overview",
     org: "Organizational Chart",
     tasks: "Team Task Assignments",
+    daily: "Daily Task Updates & Approvals",
     progress: "Your Progress & Team Points",
     projects: "Projects",
     announcements: "Company Announcements",
@@ -511,6 +517,7 @@ export default function DashboardClient({
               ["overview", "◈", "Overview", null],
               ["org", "☍", "Org Chart", null],
               ["tasks", "✓", "Team Tasks", filteredTasks.filter((t) => t.status !== "Done").length],
+              ["daily", "◷", "Daily Updates", dailyLogs.filter((l) => l.status === "Pending Approval").length || null],
               ["progress", "★", "Progress", null],
               ["projects", "◫", "Projects", projects.length],
               ["announcements", "◈", "Announcements", kpis.unreadAnnouncements || null],
@@ -1046,6 +1053,37 @@ export default function DashboardClient({
             </section>
           )}
 
+          {section === "daily" && (
+            <DailyTasksView
+              currentUserEmail={user.email}
+              currentUserName={loggedInMember?.name ?? user.name}
+              currentUserRole={user.role}
+              employees={employees}
+              teams={teams}
+              dailyLogs={dailyLogs}
+              onCreateLog={(log) => {
+                const nextLogs = [log, ...dailyLogs];
+                setDailyLogs(nextLogs);
+                persistPatch({ dailyLogs: nextLogs });
+                notify(`Submitted daily update: "${log.title}"`);
+              }}
+              onUpdateLog={(logId, patch, message) => {
+                const nextLogs = dailyLogs.map((l) =>
+                  l.id === logId ? { ...l, ...patch } : l
+                );
+                setDailyLogs(nextLogs);
+                persistPatch({ dailyLogs: nextLogs });
+                notify(message);
+              }}
+              onDeleteLog={(logId) => {
+                const nextLogs = dailyLogs.filter((l) => l.id !== logId);
+                setDailyLogs(nextLogs);
+                persistPatch({ dailyLogs: nextLogs });
+                notify("Daily update removed");
+              }}
+            />
+          )}
+
           {section === "progress" && (
             <ProgressView
               currentUserEmail={user.email}
@@ -1147,6 +1185,7 @@ export default function DashboardClient({
               employees={employees}
               teamLeads={teamLeads}
               teams={teams}
+              dailyLogs={dailyLogs}
               enrolledTotpEmails={enrolledTotpEmails}
               allowedDomain={allowedDomain}
               policy={policy}

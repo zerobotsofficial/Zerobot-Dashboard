@@ -83,6 +83,26 @@ export interface TeamItem {
 
 export const INITIAL_TEAMS: TeamItem[] = [];
 
+export interface DailyTaskLog {
+  id: string;
+  date: string; // YYYY-MM-DD
+  employeeId: string;
+  employeeName: string;
+  employeeCode: string;
+  team: DepartmentName;
+  title: string;
+  workUpdate: string;
+  status: "Pending Approval" | "Approved" | "Needs Revision";
+  points: number; // 0..10 max per daily task
+  reviewerId?: string | null;
+  reviewerName?: string | null;
+  reviewNote?: string;
+  createdAt: string;
+  reviewedAt?: string | null;
+}
+
+export const INITIAL_DAILY_LOGS: DailyTaskLog[] = [];
+
 export interface TaskItem {
   id: string;
   title: string;

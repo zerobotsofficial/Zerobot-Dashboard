@@ -6,11 +6,13 @@ import { getFirestore, type Firestore } from "firebase-admin/firestore";
 import {
   ANNOUNCEMENTS,
   EMPLOYEES,
+  INITIAL_DAILY_LOGS,
   INITIAL_TASKS,
   INITIAL_TEAMS,
   isPermanentAdminEmail,
   PROJECTS,
   type AnnouncementItem,
+  type DailyTaskLog,
   type EmployeeItem,
   type ProjectItem,
   type TaskItem,
@@ -36,6 +38,7 @@ export interface DashboardSnapshot {
   employees: EmployeeItem[];
   tasks: TaskItem[];
   teams: TeamItem[];
+  dailyLogs: DailyTaskLog[];
   policy: SecurityPolicyState;
   acksByEmail: Record<string, string[]>;
 }
@@ -53,6 +56,7 @@ function getDefaultSnapshot(): DashboardSnapshot {
     employees: EMPLOYEES,
     tasks: INITIAL_TASKS,
     teams: INITIAL_TEAMS,
+    dailyLogs: INITIAL_DAILY_LOGS,
     policy: DEFAULT_POLICY,
     acksByEmail: {},
   };
@@ -301,6 +305,7 @@ export async function getDashboardSnapshot(): Promise<DashboardSnapshot> {
     employees: readSqliteKey(db, "employees", defaults.employees),
     tasks: readSqliteKey(db, "tasks", defaults.tasks),
     teams: readSqliteKey(db, "teams", defaults.teams),
+    dailyLogs: readSqliteKey(db, "dailyLogs", defaults.dailyLogs),
     policy: readSqliteKey(db, "policy", defaults.policy),
     acksByEmail: readSqliteKey(db, "acksByEmail", defaults.acksByEmail),
   };

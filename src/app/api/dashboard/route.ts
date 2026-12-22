@@ -99,6 +99,7 @@ export async function PATCH(req: Request) {
     employees: body.employees,
     tasks: body.tasks,
     teams: body.teams,
+    dailyLogs: body.dailyLogs,
     policy: body.policy,
     acksByEmail: body.acksByEmail,
   });
