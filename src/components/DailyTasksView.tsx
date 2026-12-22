@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import TeamDailyGraphs from "@/components/TeamDailyGraphs";
 import type { DailyTaskLog, EmployeeItem, TeamItem } from "@/lib/dashboard-data";
 import type { EmployeeRole } from "@/types/next-auth";
 
@@ -118,6 +119,10 @@ export default function DailyTasksView({
     setTitle("");
     setWorkUpdate("");
   };
+
+  if (currentUserRole === "admin") {
+    return <TeamDailyGraphs teams={teams} dailyLogs={dailyLogs} />;
+  }
 
   return (
     <>
@@ -379,7 +384,7 @@ export default function DailyTasksView({
                           Edit Update
                         </button>
                       )}
-                      {(isMine || currentUserRole === "admin") && (
+                      {isMine && (
                         <button
                           type="button"
                           className="btn btn-danger btn-sm"

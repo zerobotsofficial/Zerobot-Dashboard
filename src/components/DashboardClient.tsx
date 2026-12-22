@@ -517,7 +517,7 @@ export default function DashboardClient({
               ["overview", "◈", "Overview", null],
               ["org", "☍", "Org Chart", null],
               ["tasks", "✓", "Team Tasks", filteredTasks.filter((t) => t.status !== "Done").length],
-              ["daily", "◷", "Daily Updates", dailyLogs.filter((l) => l.status === "Pending Approval").length || null],
+              ["daily", "◷", "Daily Updates", isAdmin ? null : dailyLogs.filter((l) => l.status === "Pending Approval").length || null],
               ["progress", "★", "Progress", null],
               ["projects", "◫", "Projects", projects.length],
               ["announcements", "◈", "Announcements", kpis.unreadAnnouncements || null],
