@@ -1,0 +1,36 @@
+# Firebase App Hosting configuration
+# Optimized for low/zero cost on the Blaze plan (scales to 0 when idle)
+runConfig:
+  cpu: 1
+  memoryMiB: 512
+  minInstances: 0
+  maxInstances: 2
+  concurrency: 80
+
+env:
+  - variable: ALLOWED_EMAIL_DOMAIN
+    value: zerobots.com
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: ADMIN_EMAILS
+    value: alex@zerobots.com
+    availability:
+      - RUNTIME
+  - variable: MANAGER_EMAILS
+    value: sam@zerobots.com,jordan@zerobots.com
+    availability:
+      - RUNTIME
+  - variable: USE_FIRESTORE
+    value: "true"
+    availability:
+      - RUNTIME
+  # Set to "false" once you configure AUTH_GOOGLE_ID / AUTH_GOOGLE_SECRET secrets
+  - variable: ENABLE_DEMO_LOGIN
+    value: "true"
+    availability:
+      - RUNTIME
+  - variable: AUTH_SECRET
+    secret: AUTH_SECRET
+    availability:
+      - RUNTIME

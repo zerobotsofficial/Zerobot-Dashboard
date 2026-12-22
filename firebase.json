@@ -1,0 +1,19 @@
+{
+  "apphosting": {
+    "backendId": "zerobots-dashboard",
+    "rootDir": "/",
+    "ignore": [
+      "node_modules",
+      ".git",
+      ".next",
+      ".next-dev",
+      "data",
+      "firebase-debug.log",
+      "firebase-debug.*.log",
+      "functions"
+    ]
+  },
+  "firestore": {
+    "rules": "firestore.rules"
+  }
+}

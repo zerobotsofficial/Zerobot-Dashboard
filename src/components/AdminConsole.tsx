@@ -1,0 +1,653 @@
+"use client";
+
+import { useState } from "react";
+import type {
+  DepartmentName,
+  EmployeeItem,
+  TeamItem,
+  VerificationStatus,
+} from "@/lib/dashboard-data";
+import type { SecurityPolicyState } from "@/lib/db";
+
+interface AdminConsoleProps {
+  employees: EmployeeItem[];
+  teamLeads: EmployeeItem[];
+  teams: TeamItem[];
+  enrolledTotpEmails: string[];
+  allowedDomain: string;
+  policy: SecurityPolicyState;
+  onCreateTeam: (team: Omit<TeamItem, "id">) => void;
+  onUpdateTeam: (teamId: string, patch: Partial<TeamItem>) => void;
+  onDeleteTeam: (teamId: string, name: string) => void;
+  onConfirmEmployee: (
+    empId: string,
+    patch: Partial<EmployeeItem>,
+    message: string
+  ) => void;
+  onRejectEmployee: (empId: string, name: string) => void;
+  onResetUserTotp: (email: string, name: string) => void;
+  onOpenNewEmployee: () => void;
+  onEditEmployee: (emp: EmployeeItem) => void;
+  onTogglePolicy: (key: keyof SecurityPolicyState, message: string) => void;
+}
+
+function formatTeamLabel(name: string): string {
+  const trimmed = name.trim();
+  return trimmed.toLowerCase().endsWith("team") ? trimmed : `${trimmed} Team`;
+}
+
+export default function AdminConsole({
+  employees,
+  teamLeads,
+  teams,
+  enrolledTotpEmails,
+  allowedDomain,
+  policy,
+  onCreateTeam,
+  onUpdateTeam,
+  onDeleteTeam,
+  onConfirmEmployee,
+  onRejectEmployee,
+  onResetUserTotp,
+  onOpenNewEmployee,
+  onEditEmployee,
+  onTogglePolicy,
+}: AdminConsoleProps) {
+  const pendingEmployees = employees.filter((e) => e.verificationStatus === "pending");
+  const verifiedEmployees = employees.filter((e) => e.verificationStatus === "verified");
+  const verifiedNonLeadEmployees = verifiedEmployees.filter((e) => e.role === "employee");
+
+  const defaultLeadId =
+    teamLeads.find((l) => l.role === "manager")?.id ?? teamLeads[0]?.id ?? "";
+
+  const [draftLead, setDraftLead] = useState<Record<string, string>>({});
+  const [draftDept, setDraftDept] = useState<Record<string, DepartmentName>>({});
+  const [draftRole, setDraftRole] = useState<Record<string, EmployeeItem["role"]>>({});
+  const [accountFilter, setAccountFilter] = useState<"all" | VerificationStatus>("all");
+
+  const [showTeamForm, setShowTeamForm] = useState(false);
+  const [newTeamName, setNewTeamName] = useState("");
+  const [newTeamLeadId, setNewTeamLeadId] = useState(defaultLeadId);
+  const [newTeamDesc, setNewTeamDesc] = useState("");
+
+  const filteredAccountRows = employees.filter(
+    (e) => accountFilter === "all" || e.verificationStatus === accountFilter
+  );
+
+  const handleTeamSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newTeamName.trim();
+    if (!trimmed) return;
+    onCreateTeam({
+      name: trimmed,
+      leadId: newTeamLeadId || null,
+      description: newTeamDesc.trim() || `${trimmed} team operations`,
+    });
+    setNewTeamName("");
+    setNewTeamDesc("");
+    setShowTeamForm(false);
+  };
+
+  return (
+    <>
+      {/* 1. Team Creation & Management */}
+      <section className="card">
+        <div className="card-header">
+          <div>
+            <h2>Team Creation &amp; Management</h2>
+            <p className="card-sub">
+              Create teams and assign a Team Lead / Manager (automatically syncs Org Chart &amp; Team Tasks)
+            </p>
+          </div>
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={() => setShowTeamForm((prev) => !prev)}
+          >
+            {showTeamForm ? "Close Form" : "+ Create New Team"}
+          </button>
+        </div>
+
+        {showTeamForm && (
+          <form className="task-card" style={{ marginBottom: "16px" }} onSubmit={handleTeamSubmit}>
+            <div className="form-grid-two">
+              <label className="form-group">
+                <span>Team Name</span>
+                <input
+                  className="input-field"
+                  value={newTeamName}
+                  onChange={(e) => setNewTeamName(e.target.value)}
+                  placeholder="e.g. AI Vision, Hardware, QA"
+                  required
+                />
+              </label>
+              <label className="form-group">
+                <span>Assign Team Lead / Manager</span>
+                <select
+                  className="input-field"
+                  value={newTeamLeadId}
+                  onChange={(e) => setNewTeamLeadId(e.target.value)}
+                >
+                  <option value="">Unassigned</option>
+                  <optgroup label="Current Managers / Team Leads">
+                    {teamLeads.map((lead) => (
+                      <option key={lead.id} value={lead.id}>
+                        {lead.name} ({lead.title})
+                      </option>
+                    ))}
+                  </optgroup>
+                  {verifiedNonLeadEmployees.length > 0 && (
+                    <optgroup label="Employees (Promotes to Team Lead)">
+                      {verifiedNonLeadEmployees.map((emp) => (
+                        <option key={emp.id} value={emp.id}>
+                          {emp.name} — {emp.title} (Promote to Team Lead)
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                </select>
+              </label>
+            </div>
+            <label className="form-group">
+              <span>Team Focus / Description</span>
+              <input
+                className="input-field"
+                value={newTeamDesc}
+                onChange={(e) => setNewTeamDesc(e.target.value)}
+                placeholder="e.g. Computer vision perception & sensor fusion"
+              />
+            </label>
+            <div className="modal-footer">
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setShowTeamForm(false)}
+              >
+                Cancel
+              </button>
+              <button type="submit" className="btn btn-primary btn-sm">
+                Create Team
+              </button>
+            </div>
+          </form>
+        )}
+
+        <div className="table-responsive">
+          <table>
+            <thead>
+              <tr>
+                <th>Team Name</th>
+                <th>Description</th>
+                <th>Team Manager</th>
+                <th>Members</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {teams.map((team) => {
+                const memberCount = employees.filter(
+                  (e) => e.department === team.name && e.verificationStatus === "verified"
+                ).length;
+                return (
+                  <tr key={team.id}>
+                    <td>
+                      <strong>{formatTeamLabel(team.name)}</strong>
+                    </td>
+                    <td>
+                      <span className="card-sub">{team.description}</span>
+                    </td>
+                    <td>
+                      <select
+                        className="compact-select"
+                        value={team.leadId ?? ""}
+                        aria-label={`Manager for ${team.name} Team`}
+                        onChange={(e) =>
+                          onUpdateTeam(team.id, { leadId: e.target.value || null })
+                        }
+                      >
+                        <option value="">Unassigned</option>
+                        <optgroup label="Current Managers / Team Leads">
+                          {teamLeads.map((lead) => (
+                            <option key={lead.id} value={lead.id}>
+                              {lead.name}
+                            </option>
+                          ))}
+                        </optgroup>
+                        {verifiedNonLeadEmployees.length > 0 && (
+                          <optgroup label="Employees (Promote to Team Lead)">
+                            {verifiedNonLeadEmployees.map((emp) => (
+                              <option key={emp.id} value={emp.id}>
+                                {emp.name} (Promote)
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                      </select>
+                    </td>
+                    <td>
+                      <span className="badge badge-info">{memberCount} confirmed</span>
+                    </td>
+                    <td>
+                      {teams.length > 1 ? (
+                        <button
+                          type="button"
+                          className="btn btn-danger btn-sm"
+                          onClick={() => onDeleteTeam(team.id, team.name)}
+                        >
+                          Remove
+                        </button>
+                      ) : (
+                        <span className="card-sub">Default</span>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {/* 2. New Employee Registration Confirmations */}
+      <section className="card">
+        <div className="card-header">
+          <div>
+            <h2>New Employee Registration Confirmations</h2>
+            <p className="card-sub">
+              Confirm newly registered employees and assign their Manager to add them to the Org Chart
+            </p>
+          </div>
+          <div className="chart-controls">
+            <span className={`badge ${pendingEmployees.length > 0 ? "badge-warn" : "badge-success"}`}>
+              {pendingEmployees.length} pending
+            </span>
+            <button type="button" className="btn btn-primary btn-sm" onClick={onOpenNewEmployee}>
+              + Register Employee
+            </button>
+          </div>
+        </div>
+
+        {pendingEmployees.length === 0 ? (
+          <div className="org-empty">
+            All employee registrations are confirmed. Click &ldquo;+ Register Employee&rdquo; to add a
+            new registration.
+          </div>
+        ) : (
+          <div className="table-responsive">
+            <table>
+              <thead>
+                <tr>
+                  <th>New Employee</th>
+                  <th>Position &amp; Team</th>
+                  <th>Account Role</th>
+                  <th>Reports To</th>
+                  <th>Confirmation</th>
+                </tr>
+              </thead>
+              <tbody>
+                {pendingEmployees.map((emp) => {
+                  const chosenLead = draftLead[emp.id] ?? emp.reportsTo ?? defaultLeadId;
+                  const chosenDept = draftDept[emp.id] ?? emp.department;
+                  const chosenRole = draftRole[emp.id] ?? emp.role;
+                  const assignedLeadObj = teamLeads.find((l) => l.id === chosenLead);
+
+                  return (
+                    <tr key={emp.id}>
+                      <td>
+                        <strong>
+                          {emp.employeeCode} • {emp.name}
+                        </strong>
+                        <div className="card-sub">
+                          {emp.email} • Joined {emp.joinedDate}
+                        </div>
+                      </td>
+                      <td>
+                        <div>{emp.title}</div>
+                        <select
+                          className="compact-select"
+                          style={{ marginTop: "4px" }}
+                          value={chosenDept}
+                          aria-label={`Team for ${emp.name}`}
+                          onChange={(e) =>
+                            setDraftDept((prev) => ({
+                              ...prev,
+                              [emp.id]: e.target.value,
+                            }))
+                          }
+                        >
+                          {teams.map((t) => (
+                            <option key={t.id} value={t.name}>
+                              {t.name}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td>
+                        <select
+                          className="compact-select"
+                          value={chosenRole}
+                          aria-label={`Role for ${emp.name}`}
+                          onChange={(e) =>
+                            setDraftRole((prev) => ({
+                              ...prev,
+                              [emp.id]: e.target.value as EmployeeItem["role"],
+                            }))
+                          }
+                        >
+                          <option value="employee">Employee</option>
+                          <option value="manager">Manager</option>
+                          <option value="admin">Admin</option>
+                        </select>
+                      </td>
+                      <td>
+                        <select
+                          className="compact-select"
+                          value={chosenLead}
+                          aria-label={`Assign Manager for ${emp.name}`}
+                          onChange={(e) =>
+                            setDraftLead((prev) => ({ ...prev, [emp.id]: e.target.value }))
+                          }
+                        >
+                          <option value="">Top Level (No Manager)</option>
+                          {teamLeads
+                            .filter((lead) => lead.id !== emp.id)
+                            .map((lead) => (
+                              <option key={lead.id} value={lead.id}>
+                                {lead.name} ({lead.department})
+                              </option>
+                            ))}
+                        </select>
+                      </td>
+                      <td>
+                        <div className="row-actions">
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            onClick={() =>
+                              onConfirmEmployee(
+                                emp.id,
+                                {
+                                  verificationStatus: "verified",
+                                  reportsTo: chosenLead || null,
+                                  department: chosenDept,
+                                  role: chosenRole,
+                                },
+                                `Confirmed ${emp.name} under ${assignedLeadObj?.name ?? "Top Level"}`
+                              )
+                            }
+                          >
+                            Confirm &amp; Assign
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-danger btn-sm"
+                            onClick={() => onRejectEmployee(emp.id, emp.name)}
+                          >
+                            Reject
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      {/* 3. Unified Employee Accounts, Positions, Verification & Reporting Lines */}
+      <section className="card">
+        <div className="card-header">
+          <div>
+            <h2>Employee Accounts, Verification &amp; Reporting Lines</h2>
+            <p className="card-sub">
+              Manage account verification, team, position, Manager reporting, and Google Authenticator 2FA
+            </p>
+          </div>
+          <select
+            className="compact-select"
+            value={accountFilter}
+            onChange={(e) => setAccountFilter(e.target.value as "all" | VerificationStatus)}
+            aria-label="Filter employee accounts"
+          >
+            <option value="all">All Accounts ({employees.length})</option>
+            <option value="verified">Verified ({verifiedEmployees.length})</option>
+            <option value="pending">Pending ({pendingEmployees.length})</option>
+            <option value="suspended">
+              Suspended ({employees.filter((e) => e.verificationStatus === "suspended").length})
+            </option>
+          </select>
+        </div>
+
+        <div className="table-responsive">
+          <table>
+            <thead>
+              <tr>
+                <th>Employee</th>
+                <th>Position</th>
+                <th>Team</th>
+                <th>Reports To (Executive / Manager)</th>
+                <th>Status &amp; 2FA</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filteredAccountRows.map((emp) => {
+                const hasEnrolledTotp = enrolledTotpEmails.includes(emp.email.toLowerCase());
+                return (
+                  <tr key={emp.id}>
+                    <td>
+                      <strong>{emp.name}</strong>
+                      <div className="card-sub">
+                        {emp.employeeCode} • {emp.email}
+                      </div>
+                    </td>
+                    <td>
+                      <div>{emp.title}</div>
+                      <div className="card-sub">
+                        Role: {emp.role === "manager" ? "Team Lead" : emp.role}
+                      </div>
+                    </td>
+                    <td>
+                      <select
+                        className="compact-select"
+                        value={emp.department}
+                        aria-label={`Update team for ${emp.name}`}
+                        onChange={(e) =>
+                          onConfirmEmployee(
+                            emp.id,
+                            { department: e.target.value },
+                            `Moved ${emp.name} to ${formatTeamLabel(e.target.value)}`
+                          )
+                        }
+                      >
+                        {teams.map((t) => (
+                          <option key={t.id} value={t.name}>
+                            {t.name}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td>
+                      <select
+                        className="compact-select"
+                        value={emp.reportsTo ?? ""}
+                        aria-label={`Reports To for ${emp.name}`}
+                        onChange={(e) => {
+                          const nextLeadId = e.target.value || null;
+                          const nextLead = teamLeads.find((l) => l.id === nextLeadId);
+                          onConfirmEmployee(
+                            emp.id,
+                            { reportsTo: nextLeadId },
+                            `${emp.name} now reports to ${nextLead?.name ?? "Top Level"}`
+                          );
+                        }}
+                      >
+                        <option value="">Top Level (No Manager)</option>
+                        <optgroup label="Executive / CEO">
+                          {teamLeads
+                            .filter((lead) => lead.role === "admin" && lead.id !== emp.id)
+                            .map((lead) => (
+                              <option key={lead.id} value={lead.id}>
+                                {lead.name} ({lead.title})
+                              </option>
+                            ))}
+                        </optgroup>
+                        <optgroup label="Managers / Team Leads">
+                          {teamLeads
+                            .filter((lead) => lead.role === "manager" && lead.id !== emp.id)
+                            .map((lead) => (
+                              <option key={lead.id} value={lead.id}>
+                                {lead.name} ({lead.department})
+                              </option>
+                            ))}
+                        </optgroup>
+                      </select>
+                    </td>
+                    <td>
+                      <div className="row-actions" style={{ flexWrap: "wrap" }}>
+                        <span
+                          className={`badge ${
+                            emp.verificationStatus === "verified"
+                              ? "badge-success"
+                              : emp.verificationStatus === "pending"
+                                ? "badge-warn"
+                                : "badge-danger"
+                          }`}
+                        >
+                          {emp.verificationStatus}
+                        </span>
+                        <button
+                          type="button"
+                          className={`btn btn-sm ${emp.twoFactorEnforced ? "btn-primary" : "btn-secondary"}`}
+                          onClick={() =>
+                            onConfirmEmployee(
+                              emp.id,
+                              { twoFactorEnforced: !emp.twoFactorEnforced },
+                              `2FA ${!emp.twoFactorEnforced ? "required" : "optional"} for ${emp.name}`
+                            )
+                          }
+                        >
+                          {emp.twoFactorEnforced ? "2FA Req" : "2FA Opt"}
+                        </button>
+                      </div>
+                    </td>
+                    <td>
+                      <div className="row-actions" style={{ flexWrap: "wrap" }}>
+                        {emp.verificationStatus !== "verified" ? (
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            onClick={() =>
+                              onConfirmEmployee(
+                                emp.id,
+                                { verificationStatus: "verified" },
+                                `Verified ${emp.name}`
+                              )
+                            }
+                          >
+                            Verify
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn btn-danger btn-sm"
+                            onClick={() =>
+                              onConfirmEmployee(
+                                emp.id,
+                                { verificationStatus: "suspended" },
+                                `Suspended ${emp.name}`
+                              )
+                            }
+                          >
+                            Suspend
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => onEditEmployee(emp)}
+                        >
+                          Edit Info
+                        </button>
+                        {hasEnrolledTotp && (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => onResetUserTotp(emp.email, emp.name)}
+                          >
+                            Reset 2FA
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {/* 4. Domain & Google Authenticator Policy */}
+      <section className="card">
+        <div className="card-header">
+          <div>
+            <h2>Domain &amp; Google Authenticator Policy</h2>
+            <p className="card-sub">Organization-wide access controls managed by admin</p>
+          </div>
+          <span className="badge badge-info">Admin Only</span>
+        </div>
+        <div className="policy-grid">
+          <div className="policy-item">
+            <strong>Allowed Domain</strong>
+            <p>
+              <code>@{allowedDomain}</code>
+            </p>
+            <div className="toggle-row">
+              <span className="card-sub">Auto-provision employees</span>
+              <button
+                type="button"
+                className={`btn btn-sm ${policy.autoProvisionDomain ? "btn-primary" : "btn-secondary"}`}
+                onClick={() => onTogglePolicy("autoProvisionDomain", "Domain policy updated")}
+              >
+                {policy.autoProvisionDomain ? "Enabled" : "Disabled"}
+              </button>
+            </div>
+          </div>
+
+          <div className="policy-item">
+            <strong>Google Authenticator (TOTP 2FA)</strong>
+            <p>6-digit authenticator verification on login</p>
+            <div className="toggle-row">
+              <span className="card-sub">Require 2FA</span>
+              <button
+                type="button"
+                className={`btn btn-sm ${policy.enforceMfa ? "btn-primary" : "btn-secondary"}`}
+                onClick={() => onTogglePolicy("enforceMfa", "Google Authenticator policy updated")}
+              >
+                {policy.enforceMfa ? "Enforced" : "Optional"}
+              </button>
+            </div>
+          </div>
+
+          <div className="policy-item">
+            <strong>Access Audit Logging</strong>
+            <p>Track employee confirmations and Team Lead updates</p>
+            <div className="toggle-row">
+              <span className="card-sub">Audit stream</span>
+              <button
+                type="button"
+                className={`btn btn-sm ${policy.auditLogs ? "btn-primary" : "btn-secondary"}`}
+                onClick={() => onTogglePolicy("auditLogs", "Audit setting updated")}
+              >
+                {policy.auditLogs ? "Active" : "Paused"}
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </>
+  );
+}
