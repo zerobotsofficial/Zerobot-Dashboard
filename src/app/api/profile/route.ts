@@ -22,6 +22,7 @@ export async function PATCH(req: Request) {
     phone?: string;
     location?: string;
     gender?: "male" | "female";
+    photoUrl?: string;
     newPassword?: string;
   };
 
@@ -29,6 +30,13 @@ export async function PATCH(req: Request) {
   const phone = String(body.phone ?? "").trim();
   const location = String(body.location ?? "").trim();
   const gender = body.gender === "female" ? ("female" as const) : ("male" as const);
+  const rawPhoto = typeof body.photoUrl === "string" ? body.photoUrl.trim() : undefined;
+  const photoUrl =
+    rawPhoto !== undefined
+      ? rawPhoto.startsWith("data:image/") && rawPhoto.length < 180_000
+        ? rawPhoto
+        : ""
+      : undefined;
   const newPassword = String(body.newPassword ?? "");
 
   if (!name) {
@@ -61,6 +69,7 @@ export async function PATCH(req: Request) {
           phone,
           location,
           gender,
+          ...(photoUrl !== undefined ? { photoUrl } : {}),
         }
       : emp
   );

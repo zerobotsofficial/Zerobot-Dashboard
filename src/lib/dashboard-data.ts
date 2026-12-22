@@ -35,6 +35,7 @@ export interface EmployeeItem {
   role: "employee" | "manager" | "executive" | "admin";
   roleLabel?: string;
   gender?: "male" | "female";
+  photoUrl?: string;
   department: string;
   location: string;
   joinedDate: string;

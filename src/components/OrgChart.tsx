@@ -23,14 +23,49 @@ interface OrgChartProps {
   onAssignTask: (employee: EmployeeItem) => void;
 }
 
-function getInitials(name: string): string {
+function ClassicPortrait({
+  emp,
+  colorIndex,
+}: {
+  emp: EmployeeItem;
+  colorIndex: number;
+}) {
+  if (emp.photoUrl) {
+    return (
+      <img
+        src={emp.photoUrl}
+        alt={emp.name}
+        style={{ width: "100%", height: "100%", objectFit: "cover" }}
+      />
+    );
+  }
+  const bgColors = ["#0ea5e9", "#ec4899", "#10b981", "#f59e0b", "#06b6d4"];
+  const bg = bgColors[colorIndex % bgColors.length];
+  const isFemale = emp.gender === "female";
+
   return (
-    name
-      .split(" ")
-      .filter(Boolean)
-      .slice(0, 2)
-      .map((part) => part[0]?.toUpperCase())
-      .join("") || "ZB"
+    <svg viewBox="0 0 64 64" width="100%" height="100%" aria-hidden="true">
+      <rect width="64" height="64" fill={bg} />
+      <path d="M12 64 C14 48 50 48 52 64 Z" fill="#1e293b" />
+      <polygon points="27,49 37,49 32,60" fill="#f8fafc" />
+      {!isFemale && <polygon points="30.5,51 33.5,51 32.8,61 31.2,61" fill="#00d4ff" />}
+      <rect x="28" y="40" width="8" height="10" rx="4" fill="#eab38f" />
+      <circle cx="32" cy="30" r="12" fill="#f3c3a1" />
+      {isFemale ? (
+        <path
+          d="M19 31 C19 15 45 15 45 31 L47 45 C43 42 41 36 41 30 C36 27 28 27 23 30 C23 36 21 42 17 45 Z"
+          fill="#2d1b14"
+        />
+      ) : (
+        <path
+          d="M20 27 C20 15 44 15 44 27 C39 22 25 22 20 27 Z"
+          fill="#271c19"
+        />
+      )}
+      <circle cx="27.5" cy="30" r="1.5" fill="#1f2937" />
+      <circle cx="36.5" cy="30" r="1.5" fill="#1f2937" />
+      <path d="M28 35 Q32 38 36 35" stroke="#9a4e3b" strokeWidth="1.6" fill="none" strokeLinecap="round" />
+    </svg>
   );
 }
 
@@ -111,78 +146,76 @@ export default function OrgChart({
     return false;
   };
 
-  const renderPersonCard = (emp: EmployeeItem, isRoot: boolean) => {
+  const renderPersonCard = (emp: EmployeeItem, _isRoot: boolean, colorIdx = 0) => {
     const isSelf = emp.email.toLowerCase() === normalizedUserEmail;
     const openCount = countOpenTasks(emp.id);
     const parentName = emp.reportsTo
       ? confirmedById.get(emp.reportsTo)?.name ?? "Top Level"
       : "Top Level";
-    const cardVariant = isRoot
-      ? "org-person-ceo"
-      : emp.role === "employee" && getDirectChildren(emp.id).length === 0
-        ? "org-person-employee"
-        : "org-person-manager";
 
     return (
       <div
-        className={`org-person-card ${cardVariant} ${
+        key={emp.id}
+        className={`classic-node-wrap ${
           selectedLeadId === emp.id || isSelf ? "selected" : ""
         }`}
-        onClick={() => {
-          if (emp.role === "manager" || emp.role === "executive") {
-            onSelectLead(selectedLeadId === emp.id ? "all" : emp.id);
-          } else {
-            onInspectEmployee(emp);
-          }
-        }}
       >
-        <div className="org-person-main">
-          <div className="avatar">{getInitials(emp.name)}</div>
-          <div className="org-person-text">
-            <div className="org-person-name">
-              {emp.name}
-              <span className="badge badge-info">{emp.employeeCode}</span>
-              {isSelf && <span className="badge badge-success">You</span>}
-            </div>
-            <div className="org-person-role">
-              {formatEmployeeRoleLabel(emp)}
-              {emp.department && emp.department !== "Unassigned" ? ` • ${emp.department}` : ""}
-            </div>
-            <div className="org-person-role">
-              Reports to: <strong>{parentName}</strong>
-            </div>
+        <div className="classic-avatar-ring">
+          <div className="classic-avatar-inner">
+            <ClassicPortrait emp={emp} colorIndex={colorIdx} />
           </div>
-          <span className={`badge ${openCount > 0 ? "badge-warn" : "badge-info"}`}>
-            {openCount} tasks
-          </span>
         </div>
 
-        {(currentUserRole === "admin" || canAssignTo(emp)) && (
-          <div className="org-card-actions">
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={(e) => {
-                e.stopPropagation();
-                onInspectEmployee(emp);
-              }}
-            >
-              {currentUserRole === "admin" ? "Edit / Assign" : "Profile"}
-            </button>
-            {canAssignTo(emp) && (
+        <div
+          className="classic-pill-card"
+          onClick={() => {
+            if (emp.role === "manager" || emp.role === "executive") {
+              onSelectLead(selectedLeadId === emp.id ? "all" : emp.id);
+            } else {
+              onInspectEmployee(emp);
+            }
+          }}
+        >
+          <div className="classic-pill-name">
+            <span>{emp.name}</span>
+            <span className="badge badge-info">{emp.employeeCode}</span>
+            {isSelf && <span className="badge badge-success">You</span>}
+          </div>
+          <div className="classic-pill-role">{formatEmployeeRoleLabel(emp)}</div>
+          <div className="classic-pill-divider" />
+          <div className="classic-pill-meta">
+            {emp.department && emp.department !== "Unassigned" ? `${emp.department} • ` : ""}
+            Reports to: <strong>{parentName}</strong>
+            <div>{openCount} open tasks</div>
+          </div>
+
+          {(currentUserRole === "admin" || canAssignTo(emp)) && (
+            <div className="classic-pill-actions">
               <button
                 type="button"
-                className="btn btn-primary btn-sm"
+                className="btn btn-secondary btn-sm"
                 onClick={(e) => {
                   e.stopPropagation();
-                  onAssignTask(emp);
+                  onInspectEmployee(emp);
                 }}
               >
-                + Give Task
+                {currentUserRole === "admin" ? "Edit / Assign" : "Profile"}
               </button>
-            )}
-          </div>
-        )}
+              {canAssignTo(emp) && (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onAssignTask(emp);
+                  }}
+                >
+                  + Give Task
+                </button>
+              )}
+            </div>
+          )}
+        </div>
       </div>
     );
   };
@@ -190,7 +223,8 @@ export default function OrgChart({
   const renderTreeNode = (
     node: EmployeeItem,
     isRoot: boolean,
-    visited: Set<string>
+    visited: Set<string>,
+    colorIdx = 0
   ): ReactNode => {
     if (visited.has(node.id)) return null;
     const nextVisited = new Set(visited);
@@ -222,7 +256,7 @@ export default function OrgChart({
           </div>
         )}
 
-        {renderPersonCard(node, isRoot)}
+        {renderPersonCard(node, isRoot, colorIdx)}
 
         {branchChildren.length > 0 && (
           <>
@@ -232,7 +266,9 @@ export default function OrgChart({
             <div
               className={`org-managers-row ${branchChildren.length > 1 ? "has-bus" : ""}`}
             >
-              {branchChildren.map((child) => renderTreeNode(child, false, nextVisited))}
+              {branchChildren.map((child, idx) =>
+                renderTreeNode(child, false, nextVisited, colorIdx + idx + 1)
+              )}
             </div>
           </>
         )}
@@ -245,67 +281,7 @@ export default function OrgChart({
             <div className="org-group-box">
               <span className="org-group-pill">{leafGroupLabel}</span>
               <div className="org-employees-grid">
-                {leafEmployees.map((emp) => {
-                  const empOpen = countOpenTasks(emp.id);
-                  const empSelf = emp.email.toLowerCase() === normalizedUserEmail;
-                  return (
-                    <div
-                      key={emp.id}
-                      className={`org-person-card org-person-employee ${empSelf ? "selected" : ""}`}
-                      onClick={() => onInspectEmployee(emp)}
-                    >
-                      <div className="org-person-main">
-                        <div className="avatar avatar-sm">{getInitials(emp.name)}</div>
-                        <div className="org-person-text">
-                          <div className="org-person-name">
-                            {emp.name}
-                            <span className="badge badge-info">{emp.employeeCode}</span>
-                            {empSelf && <span className="badge badge-success">You</span>}
-                          </div>
-                          <div className="org-person-role">
-                            {formatEmployeeRoleLabel(emp)}
-                            {emp.department && emp.department !== "Unassigned"
-                              ? ` • ${emp.department}`
-                              : ""}
-                          </div>
-                        </div>
-                      </div>
-                      <div className="org-emp-foot">
-                        <span
-                          className={`badge ${empOpen > 0 ? "badge-warn" : "badge-success"}`}
-                        >
-                          {empOpen} open
-                        </span>
-                        <div className="row-actions">
-                          {currentUserRole === "admin" && (
-                            <button
-                              type="button"
-                              className="btn btn-secondary btn-sm"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onInspectEmployee(emp);
-                              }}
-                            >
-                              Edit / Assign
-                            </button>
-                          )}
-                          {canAssignTo(emp) && (
-                            <button
-                              type="button"
-                              className="btn btn-primary btn-sm"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onAssignTask(emp);
-                              }}
-                            >
-                              + Give Task
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
+                {leafEmployees.map((emp, leafIdx) => renderPersonCard(emp, false, colorIdx + leafIdx + 2))}
               </div>
             </div>
           </>
@@ -378,7 +354,7 @@ export default function OrgChart({
               </div>
             ) : (
               <div className={`org-managers-row ${rootNodes.length > 1 ? "has-bus" : ""}`}>
-                {rootNodes.map((root) => renderTreeNode(root, true, new Set()))}
+                {rootNodes.map((root, idx) => renderTreeNode(root, true, new Set(), idx))}
               </div>
             )}
           </div>

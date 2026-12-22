@@ -613,7 +613,17 @@ export default function DashboardClient({
             </button>
 
             <div className="user-pill">
-              <div className="avatar">{initials}</div>
+              <div className="avatar">
+                {loggedInMember?.photoUrl ? (
+                  <img
+                    src={loggedInMember.photoUrl}
+                    alt={loggedInMember.name}
+                    style={{ width: "100%", height: "100%", borderRadius: "50%", objectFit: "cover" }}
+                  />
+                ) : (
+                  initials
+                )}
+              </div>
               <div>
                 <div className="user-name">{loggedInMember?.name ?? user.name}</div>
                 <div className="user-role">
@@ -1392,6 +1402,7 @@ export default function DashboardClient({
             phone: loggedInMember?.phone ?? "",
             location: loggedInMember?.location ?? "",
             gender: loggedInMember?.gender ?? "male",
+            photoUrl: loggedInMember?.photoUrl ?? "",
           }}
           onClose={() => setShowMyProfileModal(false)}
           onSave={async (payload) => {

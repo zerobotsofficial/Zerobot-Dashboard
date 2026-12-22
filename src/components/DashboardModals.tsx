@@ -34,6 +34,35 @@ function toDisplayDate(inputDate: string): string {
   return parsed ? formatShortDate(parsed) : inputDate;
 }
 
+async function resizeProfilePhoto(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Failed to read file"));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error("Invalid image"));
+      img.onload = () => {
+        const size = 160;
+        const canvas = document.createElement("canvas");
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          resolve(String(reader.result ?? ""));
+          return;
+        }
+        const minSide = Math.min(img.width, img.height);
+        const sx = (img.width - minSide) / 2;
+        const sy = (img.height - minSide) / 2;
+        ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+        resolve(canvas.toDataURL("image/jpeg", 0.82));
+      };
+      img.src = String(reader.result ?? "");
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 interface AssignTaskModalProps {
   userRole: EmployeeRole;
   userName: string;
@@ -1034,6 +1063,7 @@ export function EditMyProfileModal({
     phone: string;
     location: string;
     gender?: "male" | "female";
+    photoUrl?: string;
   };
   onClose: () => void;
   onSave: (payload: {
@@ -1041,10 +1071,12 @@ export function EditMyProfileModal({
     phone: string;
     location: string;
     gender: "male" | "female";
+    photoUrl?: string;
     newPassword?: string;
   }) => void | Promise<void>;
 }) {
   const [saving, setSaving] = useState(false);
+  const [photoPreview, setPhotoPreview] = useState<string>(profile.photoUrl ?? "");
 
   return (
     <Modal title="Edit My Personal Profile" onClose={onClose}>
@@ -1061,6 +1093,7 @@ export function EditMyProfileModal({
               phone: String(fd.get("phone") || "").trim(),
               location: String(fd.get("location") || "").trim(),
               gender: fd.get("gender") === "female" ? "female" : "male",
+              photoUrl: photoPreview,
               newPassword: newPassword || undefined,
             });
           } finally {
@@ -1078,6 +1111,50 @@ export function EditMyProfileModal({
           <br />
           <strong>Role:</strong> {profile.roleLabel} • <strong>Team:</strong>{" "}
           {profile.department === "Unassigned" ? "No Team" : profile.department}
+        </div>
+
+        <div className="policy-item" style={{ display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
+          <div className="avatar" style={{ width: "52px", height: "52px", fontSize: "1rem" }}>
+            {photoPreview ? (
+              <img
+                src={photoPreview}
+                alt={profile.name}
+                style={{ width: "100%", height: "100%", borderRadius: "50%", objectFit: "cover" }}
+              />
+            ) : (
+              profile.name.slice(0, 2).toUpperCase()
+            )}
+          </div>
+          <div style={{ flex: 1, minWidth: "180px" }}>
+            <div style={{ fontWeight: 600, fontSize: "0.86rem", marginBottom: "4px" }}>
+              Profile Photo
+            </div>
+            <div className="row-actions">
+              <label className="btn btn-secondary btn-sm" style={{ cursor: "pointer" }}>
+                Choose Photo
+                <input
+                  type="file"
+                  accept="image/*"
+                  style={{ display: "none" }}
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    const dataUrl = await resizeProfilePhoto(file).catch(() => "");
+                    if (dataUrl) setPhotoPreview(dataUrl);
+                  }}
+                />
+              </label>
+              {photoPreview && (
+                <button
+                  type="button"
+                  className="btn btn-danger btn-sm"
+                  onClick={() => setPhotoPreview("")}
+                >
+                  Remove
+                </button>
+              )}
+            </div>
+          </div>
         </div>
 
         <div className="form-grid-two">

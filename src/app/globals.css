@@ -1592,3 +1592,107 @@ th {
 .iso-node-appear {
   animation: isoAppear 0.45s ease both;
 }
+
+/* --- Classic Infographic Pill + Circle Org Chart --- */
+.classic-node-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  position: relative;
+  padding-top: 38px;
+}
+
+.classic-avatar-ring {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 74px;
+  height: 74px;
+  border-radius: 50%;
+  background: var(--surface);
+  padding: 5px;
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.14);
+  z-index: 2;
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.classic-node-wrap:hover .classic-avatar-ring,
+.classic-node-wrap.selected .classic-avatar-ring {
+  transform: translateX(-50%) translateY(-3px);
+  box-shadow: 0 10px 22px rgba(0, 212, 255, 0.25);
+}
+
+.classic-avatar-inner {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+}
+
+.classic-pill-card {
+  width: 224px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 34px;
+  padding: 44px 16px 14px;
+  text-align: center;
+  box-shadow: 0 8px 22px rgba(15, 23, 42, 0.08);
+  cursor: pointer;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease, transform 0.2s ease;
+}
+
+.classic-node-wrap:hover .classic-pill-card,
+.classic-node-wrap.selected .classic-pill-card {
+  border-color: var(--primary);
+  box-shadow: 0 12px 26px rgba(0, 212, 255, 0.18);
+  transform: translateY(-2px);
+}
+
+.classic-pill-name {
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.classic-pill-role {
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--primary-dark, #0094b8);
+  margin-top: 3px;
+}
+
+[data-theme="dark"] .classic-pill-role {
+  color: var(--primary);
+}
+
+.classic-pill-divider {
+  height: 1px;
+  background: var(--border);
+  margin: 8px auto;
+  width: 72%;
+}
+
+.classic-pill-meta {
+  font-size: 0.73rem;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+.classic-pill-actions {
+  margin-top: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
