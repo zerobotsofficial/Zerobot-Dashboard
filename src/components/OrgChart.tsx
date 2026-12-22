@@ -59,8 +59,10 @@ export default function OrgChart({
 
   const confirmedById = new Map(confirmedEmployees.map((e) => [e.id, e]));
 
-  const visibleExecutives = confirmedEmployees.filter((e) => {
-    if (e.role !== "executive") return false;
+  const allExecutives = confirmedEmployees.filter((e) => e.role === "executive");
+  const executiveIds = new Set(allExecutives.map((e) => e.id));
+
+  const filterExecutive = (e: EmployeeItem) => {
     if (selectedLeadId !== "all" && e.id !== selectedLeadId) return false;
     if (activeDept !== "all" && e.department !== activeDept) {
       const hasDeptChild = confirmedEmployees.some(
@@ -69,10 +71,17 @@ export default function OrgChart({
       if (!hasDeptChild) return false;
     }
     return true;
-  });
-  const executiveIds = new Set(
-    confirmedEmployees.filter((e) => e.role === "executive").map((e) => e.id)
+  };
+
+  // Top-level Executives don't report to another Executive; Sub-Executives report to an Executive above them
+  const topExecutives = allExecutives.filter(
+    (e) => (!e.reportsTo || !executiveIds.has(e.reportsTo)) && filterExecutive(e)
   );
+  const subExecutives = allExecutives.filter(
+    (e) => Boolean(e.reportsTo && executiveIds.has(e.reportsTo)) && filterExecutive(e)
+  );
+  const visibleExecutives = topExecutives.length > 0 ? topExecutives : subExecutives;
+  const nestedExecutives = topExecutives.length > 0 ? subExecutives : [];
 
   const allManagers = confirmedEmployees.filter(
     (e) =>
@@ -230,6 +239,79 @@ export default function OrgChart({
                   );
                 })}
               </div>
+              {nestedExecutives.length > 0 && (
+                <>
+                  <div className="org-bus-stem" aria-hidden="true">
+                    <span className="org-node-dot" />
+                  </div>
+                  <div className={`org-managers-row ${nestedExecutives.length > 1 ? "has-bus" : ""}`}>
+                    {nestedExecutives.map((exec) => {
+                      const openCount = countOpenTasks(exec.id);
+                      return (
+                        <div key={exec.id} className="org-manager-column">
+                          <div className="org-drop-line" aria-hidden="true">
+                            <span className="org-node-dot" />
+                          </div>
+                          <div
+                            className={`org-person-card org-person-manager ${
+                              selectedLeadId === exec.id ? "selected" : ""
+                            }`}
+                            onClick={() => onInspectEmployee(exec)}
+                          >
+                            <div className="org-person-main">
+                              <div className="avatar">{getInitials(exec.name)}</div>
+                              <div className="org-person-text">
+                                <div className="org-person-name">
+                                  {exec.name}
+                                  <span className="badge badge-info">{exec.employeeCode}</span>
+                                </div>
+                                <div className="org-person-role">
+                                  {formatEmployeeRoleLabel(exec)}
+                                </div>
+                                <div className="org-person-role">
+                                  Reports to:{" "}
+                                  <strong>
+                                    {exec.reportsTo
+                                      ? confirmedById.get(exec.reportsTo)?.name ?? "Executive"
+                                      : "Top Level"}
+                                  </strong>
+                                </div>
+                              </div>
+                              <span className="badge badge-info">{openCount} tasks</span>
+                            </div>
+                            {(currentUserRole === "admin" || canAssignTo(exec)) && (
+                              <div className="org-card-actions">
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary btn-sm"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onInspectEmployee(exec);
+                                  }}
+                                >
+                                  Edit / Assign
+                                </button>
+                                {canAssignTo(exec) && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-primary btn-sm"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onAssignTask(exec);
+                                    }}
+                                  >
+                                    + Give Task
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
               {hasLowerTier && (
                 <div className="org-bus-stem" aria-hidden="true">
                   <span className="org-node-dot" />
@@ -278,6 +360,7 @@ export default function OrgChart({
                       <div className="org-person-text">
                         <div className="org-person-name">
                           {manager.name}
+                          <span className="badge badge-info">{manager.employeeCode}</span>
                           {isCurrentManager && <span className="badge badge-success">You</span>}
                         </div>
                         <div className="org-person-role">{formatEmployeeRoleLabel(manager)}</div>
@@ -293,7 +376,7 @@ export default function OrgChart({
                       <span className="badge badge-info">{openCount} tasks</span>
                     </div>
 
-                    {canAssignTo(manager) && (
+                    {(currentUserRole === "admin" || canAssignTo(manager)) && (
                       <div className="org-card-actions">
                         <button
                           type="button"
@@ -303,18 +386,20 @@ export default function OrgChart({
                             onInspectEmployee(manager);
                           }}
                         >
-                          Profile
+                          {currentUserRole === "admin" ? "Edit / Assign" : "Profile"}
                         </button>
-                        <button
-                          type="button"
-                          className="btn btn-primary btn-sm"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onAssignTask(manager);
-                          }}
-                        >
-                          + Give Task
-                        </button>
+                        {canAssignTo(manager) && (
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onAssignTask(manager);
+                            }}
+                          >
+                            + Give Task
+                          </button>
+                        )}
                       </div>
                     )}
                   </div>

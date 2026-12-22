@@ -7,6 +7,7 @@ import {
   AssignOrgMemberModal,
   AssignTaskModal,
   EditEmployeeModal,
+  EditMyProfileModal,
   EditTaskModal,
   NewAnnouncementModal,
   NewEmployeeModal,
@@ -18,6 +19,7 @@ import ProjectsView, { type ProjectSortField } from "@/components/ProjectsView";
 import TeamTasksAccordion from "@/components/TeamTasksAccordion";
 import {
   evaluateTaskPoints,
+  formatEmployeeRoleLabel,
   formatShortDate,
   type AnnouncementItem,
   type DepartmentName,
@@ -101,6 +103,7 @@ export default function DashboardClient({
   );
   const [editingTask, setEditingTask] = useState<TaskItem | null>(null);
   const [editingEmployee, setEditingEmployee] = useState<EmployeeItem | null>(null);
+  const [showMyProfileModal, setShowMyProfileModal] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   const userEmailKey = user.email.trim().toLowerCase();
@@ -612,12 +615,20 @@ export default function DashboardClient({
             <div className="user-pill">
               <div className="avatar">{initials}</div>
               <div>
-                <div className="user-name">{user.name}</div>
+                <div className="user-name">{loggedInMember?.name ?? user.name}</div>
                 <div className="user-role">
                   {roleLabel} • {user.email}
                 </div>
               </div>
             </div>
+
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => setShowMyProfileModal(true)}
+            >
+              Edit Profile
+            </button>
 
             <form action={onSignOut}>
               <button type="submit" className="btn btn-secondary">
@@ -1366,6 +1377,41 @@ export default function DashboardClient({
             const target = editingEmployee;
             setEditingEmployee(null);
             openAssignModal(target);
+          }}
+        />
+      )}
+
+      {showMyProfileModal && (
+        <EditMyProfileModal
+          profile={{
+            name: loggedInMember?.name ?? user.name,
+            email: user.email,
+            employeeCode: loggedInMember?.employeeCode,
+            roleLabel: loggedInMember ? formatEmployeeRoleLabel(loggedInMember) : roleLabel,
+            department: loggedInMember?.department ?? user.department,
+            phone: loggedInMember?.phone ?? "",
+            location: loggedInMember?.location ?? "",
+          }}
+          onClose={() => setShowMyProfileModal(false)}
+          onSave={async (payload) => {
+            const res = await fetch("/api/profile", {
+              method: "PATCH",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(payload),
+            });
+            const data = (await res.json().catch(() => ({}))) as {
+              employees?: EmployeeItem[];
+              error?: string;
+            };
+            if (!res.ok) {
+              notify(data.error ?? "Unable to update profile");
+              return;
+            }
+            if (Array.isArray(data.employees)) {
+              setEmployees(data.employees);
+            }
+            setShowMyProfileModal(false);
+            notify("Personal details updated");
           }}
         />
       )}

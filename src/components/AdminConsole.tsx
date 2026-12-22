@@ -477,37 +477,79 @@ export default function AdminConsole({
                       </div>
                     </td>
                     <td>
-                      <div>{formatEmployeeRoleLabel(emp)}</div>
                       {!isPermanentAdminEmail(emp.email) ? (
-                        <select
-                          className="compact-select"
-                          style={{ marginTop: "4px" }}
-                          value={emp.role}
-                          aria-label={`Dashboard access for ${emp.name}`}
-                          onChange={(e) => {
-                            const nextRole = e.target.value as EmployeeItem["role"];
-                            onConfirmEmployee(
-                              emp.id,
-                              { role: nextRole },
-                              `Set ${emp.name}'s dashboard to ${
+                        <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+                          <input
+                            type="text"
+                            className="compact-select"
+                            style={{ minWidth: "150px" }}
+                            defaultValue={formatEmployeeRoleLabel(emp)}
+                            key={`${emp.id}-${emp.roleLabel ?? emp.role}`}
+                            placeholder="Type role (e.g. CEO, Lead)"
+                            aria-label={`Account role label for ${emp.name}`}
+                            onBlur={(e) => {
+                              const nextLabel = e.target.value.trim() || "Employee";
+                              if (nextLabel !== formatEmployeeRoleLabel(emp)) {
+                                onConfirmEmployee(
+                                  emp.id,
+                                  { roleLabel: nextLabel },
+                                  `Updated ${emp.name}'s role to ${nextLabel}`
+                                );
+                              }
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.currentTarget.blur();
+                              }
+                            }}
+                          />
+                          <select
+                            className="compact-select"
+                            value={emp.role}
+                            aria-label={`Dashboard access for ${emp.name}`}
+                            onChange={(e) => {
+                              const nextRole = e.target.value as EmployeeItem["role"];
+                              const currentLabel = formatEmployeeRoleLabel(emp).trim();
+                              const isGenericLabel = ["", "Employee", "Manager", "Executive", "Admin"].includes(
+                                currentLabel
+                              );
+                              const nextLabel =
                                 nextRole === "executive"
-                                  ? "Executive Dashboard"
+                                  ? "Executive"
                                   : nextRole === "manager"
-                                    ? "Manager Dashboard"
+                                    ? "Manager"
                                     : nextRole === "admin"
                                       ? "Admin"
-                                      : "Employee Dashboard"
-                              }`
-                            );
-                          }}
-                        >
-                          <option value="employee">Employee Dashboard</option>
-                          <option value="manager">Manager Dashboard</option>
-                          <option value="executive">Executive Dashboard</option>
-                          <option value="admin">Admin</option>
-                        </select>
+                                      : "Employee";
+                              onConfirmEmployee(
+                                emp.id,
+                                {
+                                  role: nextRole,
+                                  ...(isGenericLabel ? { roleLabel: nextLabel } : {}),
+                                },
+                                `Updated ${emp.name} to ${
+                                  nextRole === "executive"
+                                    ? "Executive Dashboard"
+                                    : nextRole === "manager"
+                                      ? "Manager Dashboard"
+                                      : nextRole === "admin"
+                                        ? "Admin"
+                                        : "Employee Dashboard"
+                                }`
+                              );
+                            }}
+                          >
+                            <option value="employee">Employee Dashboard</option>
+                            <option value="manager">Manager Dashboard</option>
+                            <option value="executive">Executive Dashboard</option>
+                            <option value="admin">Admin</option>
+                          </select>
+                        </div>
                       ) : (
-                        <div className="card-sub">Admin Console</div>
+                        <>
+                          <div>{formatEmployeeRoleLabel(emp)}</div>
+                          <div className="card-sub">Admin Console</div>
+                        </>
                       )}
                     </td>
                     <td>

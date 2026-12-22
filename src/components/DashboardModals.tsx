@@ -997,3 +997,111 @@ export function AssignOrgMemberModal({
     </Modal>
   );
 }
+
+export function EditMyProfileModal({
+  profile,
+  onClose,
+  onSave,
+}: {
+  profile: {
+    name: string;
+    email: string;
+    employeeCode?: string;
+    roleLabel: string;
+    department: string;
+    phone: string;
+    location: string;
+  };
+  onClose: () => void;
+  onSave: (payload: {
+    name: string;
+    phone: string;
+    location: string;
+    newPassword?: string;
+  }) => void | Promise<void>;
+}) {
+  const [saving, setSaving] = useState(false);
+
+  return (
+    <Modal title="Edit My Personal Profile" onClose={onClose}>
+      <form
+        className="modal-form"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          const fd = new FormData(e.currentTarget);
+          const newPassword = String(fd.get("newPassword") || "");
+          setSaving(true);
+          try {
+            await onSave({
+              name: String(fd.get("name") || profile.name).trim(),
+              phone: String(fd.get("phone") || "").trim(),
+              location: String(fd.get("location") || "").trim(),
+              newPassword: newPassword || undefined,
+            });
+          } finally {
+            setSaving(false);
+          }
+        }}
+      >
+        <div className="policy-item" style={{ fontSize: "0.86rem" }}>
+          {profile.employeeCode && (
+            <>
+              <strong>User ID:</strong> {profile.employeeCode} •{" "}
+            </>
+          )}
+          <strong>Email:</strong> {profile.email}
+          <br />
+          <strong>Role:</strong> {profile.roleLabel} • <strong>Team:</strong>{" "}
+          {profile.department === "Unassigned" ? "No Team" : profile.department}
+        </div>
+
+        <label className="form-group">
+          <span>Full Name</span>
+          <input className="input-field" name="name" defaultValue={profile.name} required />
+        </label>
+
+        <div className="form-grid-two">
+          <label className="form-group">
+            <span>Phone</span>
+            <input
+              className="input-field"
+              name="phone"
+              defaultValue={profile.phone}
+              placeholder="e.g. +91 98765 43210"
+            />
+          </label>
+          <label className="form-group">
+            <span>Location</span>
+            <input
+              className="input-field"
+              name="location"
+              defaultValue={profile.location}
+              placeholder="e.g. Bengaluru Lab"
+            />
+          </label>
+        </div>
+
+        <label className="form-group">
+          <span>Change Password (Optional)</span>
+          <input
+            className="input-field"
+            type="password"
+            name="newPassword"
+            minLength={8}
+            placeholder="Leave blank to keep current password"
+            autoComplete="new-password"
+          />
+        </label>
+
+        <div className="modal-footer">
+          <button type="button" className="btn btn-secondary" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="submit" className="btn btn-primary" disabled={saving}>
+            {saving ? "Saving..." : "Save Personal Details"}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
