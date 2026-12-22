@@ -36,15 +36,17 @@ const HAIR_PALETTE = ["#1f2937", "#7c2d12", "#451a03", "#0f172a", "#92400e", "#3
 
 function IsometricCharacter({
   role,
+  gender,
   index,
 }: {
   role: EmployeeItem["role"];
+  gender?: "male" | "female";
   index: number;
 }) {
   const jacket = JACKET_PALETTE[index % JACKET_PALETTE.length];
   const accent = ACCENT_PALETTE[index % ACCENT_PALETTE.length];
   const hair = HAIR_PALETTE[index % HAIR_PALETTE.length];
-  const isFemaleVariant = index % 2 === 1;
+  const isFemaleVariant = gender === "female";
 
   return (
     <g
@@ -56,7 +58,7 @@ function IsometricCharacter({
       <ellipse cx="0" cy="4" rx="14" ry="5" fill="rgba(15, 23, 42, 0.16)" />
 
       {/* Legs */}
-      {isFemaleVariant && role === "employee" ? (
+      {isFemaleVariant ? (
         <>
           <rect x="-5" y="-14" width="4" height="16" rx="2" fill="#e2b49a" />
           <rect x="1" y="-14" width="4" height="16" rx="2" fill="#e2b49a" />
@@ -322,7 +324,11 @@ export default function IsometricOrgChart({
                 <g transform={`translate(${node.x}, ${node.y})`}>
                   <ellipse cx="0" cy="0" rx="34" ry="15" className="iso-pad-ring" />
                   <ellipse cx="0" cy="0" rx="28" ry="12" className="iso-pad-outer" />
-                  <IsometricCharacter role={node.emp.role} index={node.index} />
+                  <IsometricCharacter
+                    role={node.emp.role}
+                    gender={node.emp.gender}
+                    index={node.index}
+                  />
                 </g>
               </g>
             );

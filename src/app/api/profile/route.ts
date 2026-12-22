@@ -21,12 +21,14 @@ export async function PATCH(req: Request) {
     name?: string;
     phone?: string;
     location?: string;
+    gender?: "male" | "female";
     newPassword?: string;
   };
 
   const name = String(body.name ?? "").trim();
   const phone = String(body.phone ?? "").trim();
   const location = String(body.location ?? "").trim();
+  const gender = body.gender === "female" ? ("female" as const) : ("male" as const);
   const newPassword = String(body.newPassword ?? "");
 
   if (!name) {
@@ -58,6 +60,7 @@ export async function PATCH(req: Request) {
           name,
           phone,
           location,
+          gender,
         }
       : emp
   );

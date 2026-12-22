@@ -485,6 +485,7 @@ export function NewEmployeeModal({
               department: String(fd.get("department") || teams[0]?.name || "Unassigned"),
               role: (fd.get("role") as EmployeeItem["role"]) || inferSystemRoleFromLabel(typedRoleLabel),
               roleLabel: typedRoleLabel || "Employee",
+              gender: fd.get("gender") === "female" ? "female" : "male",
               location: String(fd.get("location") || "HQ Lab").trim(),
               joinedDate: new Date().toISOString().slice(0, 10),
               verificationStatus: fd.get("verificationStatus") as VerificationStatus,
@@ -593,10 +594,19 @@ export function NewEmployeeModal({
             </select>
           </label>
         </div>
-        <label className="form-group">
-          <span>Location</span>
-          <input className="input-field" name="location" defaultValue="Robotics Bay" />
-        </label>
+        <div className="form-grid-two">
+          <label className="form-group">
+            <span>Location</span>
+            <input className="input-field" name="location" defaultValue="Robotics Bay" />
+          </label>
+          <label className="form-group">
+            <span>Gender (Avatar)</span>
+            <select className="input-field" name="gender" defaultValue="male">
+              <option value="male">Male</option>
+              <option value="female">Female</option>
+            </select>
+          </label>
+        </div>
         <div className="modal-footer">
           <button type="button" className="btn btn-secondary" onClick={onClose}>
             Cancel
@@ -654,6 +664,7 @@ export function EditEmployeeModal({
                 title: String(fd.get("title") || "").trim(),
                 phone: String(fd.get("phone") || "").trim(),
                 location: String(fd.get("location") || "").trim(),
+                gender: fd.get("gender") === "female" ? "female" : "male",
                 department: permanentAdmin
                   ? "Unassigned"
                   : String(fd.get("department") || employee.department),
@@ -750,6 +761,17 @@ export function EditEmployeeModal({
               <input className="input-field" name="location" defaultValue={employee.location} />
             </label>
           </div>
+          <label className="form-group">
+            <span>Gender (Org Chart Avatar)</span>
+            <select
+              className="input-field"
+              name="gender"
+              defaultValue={employee.gender ?? "male"}
+            >
+              <option value="male">Male</option>
+              <option value="female">Female</option>
+            </select>
+          </label>
           <div className="form-grid-two">
             <label className="form-group">
               <span>Dashboard Access</span>
@@ -1011,12 +1033,14 @@ export function EditMyProfileModal({
     department: string;
     phone: string;
     location: string;
+    gender?: "male" | "female";
   };
   onClose: () => void;
   onSave: (payload: {
     name: string;
     phone: string;
     location: string;
+    gender: "male" | "female";
     newPassword?: string;
   }) => void | Promise<void>;
 }) {
@@ -1036,6 +1060,7 @@ export function EditMyProfileModal({
               name: String(fd.get("name") || profile.name).trim(),
               phone: String(fd.get("phone") || "").trim(),
               location: String(fd.get("location") || "").trim(),
+              gender: fd.get("gender") === "female" ? "female" : "male",
               newPassword: newPassword || undefined,
             });
           } finally {
@@ -1055,10 +1080,23 @@ export function EditMyProfileModal({
           {profile.department === "Unassigned" ? "No Team" : profile.department}
         </div>
 
-        <label className="form-group">
-          <span>Full Name</span>
-          <input className="input-field" name="name" defaultValue={profile.name} required />
-        </label>
+        <div className="form-grid-two">
+          <label className="form-group">
+            <span>Full Name</span>
+            <input className="input-field" name="name" defaultValue={profile.name} required />
+          </label>
+          <label className="form-group">
+            <span>Gender (Avatar)</span>
+            <select
+              className="input-field"
+              name="gender"
+              defaultValue={profile.gender ?? "male"}
+            >
+              <option value="male">Male</option>
+              <option value="female">Female</option>
+            </select>
+          </label>
+        </div>
 
         <div className="form-grid-two">
           <label className="form-group">

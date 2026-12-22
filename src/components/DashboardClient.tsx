@@ -1391,6 +1391,7 @@ export default function DashboardClient({
             department: loggedInMember?.department ?? user.department,
             phone: loggedInMember?.phone ?? "",
             location: loggedInMember?.location ?? "",
+            gender: loggedInMember?.gender ?? "male",
           }}
           onClose={() => setShowMyProfileModal(false)}
           onSave={async (payload) => {
