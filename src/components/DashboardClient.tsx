@@ -3,7 +3,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import AdminConsole from "@/components/AdminConsole";
-import DailyTasksView from "@/components/DailyTasksView";
 import {
   AssignOrgMemberModal,
   AssignTaskModal,
@@ -19,6 +18,7 @@ import ProgressView from "@/components/ProgressView";
 import ProjectsView, { type ProjectSortField } from "@/components/ProjectsView";
 import TeamTasksAccordion from "@/components/TeamTasksAccordion";
 import {
+  DEFAULT_SHEET_CONFIG,
   evaluateTaskPoints,
   formatEmployeeRoleLabel,
   formatShortDate,
@@ -27,6 +27,8 @@ import {
   type DepartmentName,
   type EmployeeItem,
   type ProjectItem,
+  type SheetProgressRow,
+  type SheetSyncConfig,
   type TaskItem,
   type TeamItem,
 } from "@/lib/dashboard-data";
@@ -37,7 +39,6 @@ type SectionId =
   | "overview"
   | "org"
   | "tasks"
-  | "daily"
   | "progress"
   | "projects"
   | "announcements"
@@ -89,6 +90,13 @@ export default function DashboardClient({
   const [tasks, setTasks] = useState<TaskItem[]>(initialSnapshot.tasks);
   const [teams, setTeams] = useState<TeamItem[]>(initialSnapshot.teams);
   const [dailyLogs, setDailyLogs] = useState<DailyTaskLog[]>(initialSnapshot.dailyLogs ?? []);
+  const [sheetProgress, setSheetProgress] = useState<SheetProgressRow[]>(
+    initialSnapshot.sheetProgress ?? []
+  );
+  const [sheetConfig, setSheetConfig] = useState<SheetSyncConfig>(
+    initialSnapshot.sheetConfig ?? DEFAULT_SHEET_CONFIG
+  );
+  const [syncingSheet, setSyncingSheet] = useState(false);
   const [policy, setPolicy] = useState<SecurityPolicyState>(initialSnapshot.policy);
   const [acksByEmail, setAcksByEmail] = useState<Record<string, string[]>>(
     initialSnapshot.acksByEmail ?? {}
@@ -138,8 +146,40 @@ export default function DashboardClient({
     setTasks(snap.tasks);
     setTeams(snap.teams);
     setDailyLogs(snap.dailyLogs ?? []);
+    setSheetProgress(snap.sheetProgress ?? []);
+    setSheetConfig(snap.sheetConfig ?? DEFAULT_SHEET_CONFIG);
     setPolicy(snap.policy);
     setAcksByEmail(snap.acksByEmail ?? {});
+  };
+
+  const handleRefreshSheet = async (force = true) => {
+    setSyncingSheet(true);
+    try {
+      const res = await fetch(`/api/progress-sheet${force ? "?refresh=1" : ""}`, {
+        cache: "no-store",
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        rows?: SheetProgressRow[];
+        config?: SheetSyncConfig;
+        warning?: string;
+      };
+      if (Array.isArray(data.rows)) setSheetProgress(data.rows);
+      if (data.config) setSheetConfig(data.config);
+      if (force) {
+        if (data.warning) {
+          notify(`Sheet sync warning: ${data.warning}`);
+        } else {
+          notify(
+            `Progress synced (${Array.isArray(data.rows) ? data.rows.length : 0} spreadsheet rows)`
+          );
+        }
+      }
+    } catch {
+      if (force) notify("Could not refresh spreadsheet right now");
+    } finally {
+      setSyncingSheet(false);
+    }
   };
 
   useEffect(() => {
@@ -490,8 +530,7 @@ export default function DashboardClient({
     overview: "ZEROBOTS Overview",
     org: "Organizational Chart",
     tasks: "Team Task Assignments",
-    daily: "Daily Task Updates & Approvals",
-    progress: "Your Progress & Team Points",
+    progress: "Progress & Performance Analytics",
     projects: "Projects",
     announcements: "Company Announcements",
     admin: "Admin Console — Teams, Accounts & Access",
@@ -517,7 +556,6 @@ export default function DashboardClient({
               ["overview", "◈", "Overview", null],
               ["org", "☍", "Org Chart", null],
               ["tasks", "✓", "Team Tasks", filteredTasks.filter((t) => t.status !== "Done").length],
-              ["daily", "◷", "Daily Updates", isAdmin ? null : dailyLogs.filter((l) => l.status === "Pending Approval").length || null],
               ["progress", "★", "Progress", null],
               ["projects", "◫", "Projects", projects.length],
               ["announcements", "◈", "Announcements", kpis.unreadAnnouncements || null],
@@ -530,6 +568,9 @@ export default function DashboardClient({
               onClick={() => {
                 setSection(id);
                 setSidebarOpen(false);
+                if (id === "progress") {
+                  void handleRefreshSheet(false);
+                }
               }}
             >
               <span className="nav-item-left">
@@ -1053,46 +1094,19 @@ export default function DashboardClient({
             </section>
           )}
 
-          {section === "daily" && (
-            <DailyTasksView
+          {section === "progress" && (
+            <ProgressView
               currentUserEmail={user.email}
               currentUserName={loggedInMember?.name ?? user.name}
               currentUserRole={user.role}
               employees={employees}
               teams={teams}
-              dailyLogs={dailyLogs}
-              onCreateLog={(log) => {
-                const nextLogs = [log, ...dailyLogs];
-                setDailyLogs(nextLogs);
-                persistPatch({ dailyLogs: nextLogs });
-                notify(`Submitted daily update: "${log.title}"`);
-              }}
-              onUpdateLog={(logId, patch, message) => {
-                const nextLogs = dailyLogs.map((l) =>
-                  l.id === logId ? { ...l, ...patch } : l
-                );
-                setDailyLogs(nextLogs);
-                persistPatch({ dailyLogs: nextLogs });
-                notify(message);
-              }}
-              onDeleteLog={(logId) => {
-                const nextLogs = dailyLogs.filter((l) => l.id !== logId);
-                setDailyLogs(nextLogs);
-                persistPatch({ dailyLogs: nextLogs });
-                notify("Daily update removed");
-              }}
-            />
-          )}
-
-          {section === "progress" && (
-            <ProgressView
-              currentUserEmail={user.email}
-              currentUserName={user.name}
-              currentUserRole={user.role}
-              employees={employees}
-              teams={teams}
               tasks={tasks}
-              onSubmitTask={handleSubmitTask}
+              dailyLogs={dailyLogs}
+              sheetProgress={sheetProgress}
+              sheetConfig={sheetConfig}
+              syncingSheet={syncingSheet}
+              onRefreshSheet={() => void handleRefreshSheet(true)}
             />
           )}
 
@@ -1185,7 +1199,12 @@ export default function DashboardClient({
               employees={employees}
               teamLeads={teamLeads}
               teams={teams}
-              dailyLogs={dailyLogs}
+              sheetConfig={sheetConfig}
+              onSheetUpdated={(rows, config) => {
+                setSheetProgress(rows);
+                setSheetConfig(config);
+                notify(`Progress spreadsheet synced (${rows.length} rows)`);
+              }}
               enrolledTotpEmails={enrolledTotpEmails}
               allowedDomain={allowedDomain}
               policy={policy}

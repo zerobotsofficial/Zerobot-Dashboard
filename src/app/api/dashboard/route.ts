@@ -100,6 +100,8 @@ export async function PATCH(req: Request) {
     tasks: body.tasks,
     teams: body.teams,
     dailyLogs: body.dailyLogs,
+    sheetProgress: body.sheetProgress,
+    sheetConfig: body.sheetConfig,
     policy: body.policy,
     acksByEmail: body.acksByEmail,
   });

@@ -1,15 +1,15 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import ReportsToOptions from "@/components/ReportsToOptions";
-import TeamDailyGraphs from "@/components/TeamDailyGraphs";
 import {
   formatEmployeeRoleLabel,
   inferSystemRoleFromLabel,
   isPermanentAdminEmail,
-  type DailyTaskLog,
   type DepartmentName,
   type EmployeeItem,
+  type SheetProgressRow,
+  type SheetSyncConfig,
   type TeamItem,
   type VerificationStatus,
 } from "@/lib/dashboard-data";
@@ -19,7 +19,8 @@ interface AdminConsoleProps {
   employees: EmployeeItem[];
   teamLeads: EmployeeItem[];
   teams: TeamItem[];
-  dailyLogs: DailyTaskLog[];
+  sheetConfig: SheetSyncConfig;
+  onSheetUpdated: (rows: SheetProgressRow[], config: SheetSyncConfig) => void;
   enrolledTotpEmails: string[];
   allowedDomain: string;
   policy: SecurityPolicyState;
@@ -48,7 +49,8 @@ export default function AdminConsole({
   employees,
   teamLeads,
   teams,
-  dailyLogs,
+  sheetConfig,
+  onSheetUpdated,
   enrolledTotpEmails,
   allowedDomain,
   policy,
@@ -80,6 +82,107 @@ export default function AdminConsole({
   const [newTeamName, setNewTeamName] = useState("");
   const [newTeamLeadId, setNewTeamLeadId] = useState(defaultLeadId);
   const [newTeamDesc, setNewTeamDesc] = useState("");
+
+  // Spreadsheet & Slack Auto-Sync state
+  const [sheetUrlInput, setSheetUrlInput] = useState(sheetConfig.sheetUrl ?? "");
+  const [slackChannelInput, setSlackChannelInput] = useState(
+    sheetConfig.slackChannel ?? "#daily-progress"
+  );
+  const [autoSyncInput, setAutoSyncInput] = useState(sheetConfig.autoSyncMinutes ?? 5);
+  const [sheetBusy, setSheetBusy] = useState(false);
+  const [sheetFeedback, setSheetFeedback] = useState<string | null>(null);
+  const [copiedWebhook, setCopiedWebhook] = useState(false);
+
+  useEffect(() => {
+    setSheetUrlInput(sheetConfig.sheetUrl ?? "");
+    setSlackChannelInput(sheetConfig.slackChannel ?? "#daily-progress");
+    setAutoSyncInput(sheetConfig.autoSyncMinutes ?? 5);
+  }, [sheetConfig.sheetUrl, sheetConfig.slackChannel, sheetConfig.autoSyncMinutes]);
+
+  const webhookUrl =
+    typeof window !== "undefined"
+      ? `${window.location.origin}/api/progress-sheet/slack`
+      : "/api/progress-sheet/slack";
+
+  const handleSaveAndSyncSheet = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSheetBusy(true);
+    setSheetFeedback(null);
+    try {
+      const res = await fetch("/api/progress-sheet", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sheetUrl: sheetUrlInput.trim(),
+          slackChannel: slackChannelInput.trim() || "#daily-progress",
+          autoSyncMinutes: Number(autoSyncInput) || 5,
+          syncNow: Boolean(sheetUrlInput.trim()),
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        rows?: SheetProgressRow[];
+        config?: SheetSyncConfig;
+        error?: string;
+      };
+      if (!res.ok) {
+        setSheetFeedback(data.error ?? "Could not save spreadsheet configuration.");
+        return;
+      }
+      if (data.config) {
+        onSheetUpdated(Array.isArray(data.rows) ? data.rows : [], data.config);
+      }
+      setSheetFeedback(
+        sheetUrlInput.trim()
+          ? `Synced ${Array.isArray(data.rows) ? data.rows.length : 0} rows from spreadsheet.`
+          : "Spreadsheet & Slack settings saved."
+      );
+    } catch {
+      setSheetFeedback("Network error while syncing spreadsheet.");
+    } finally {
+      setSheetBusy(false);
+    }
+  };
+
+  const handleUploadSpreadsheet = async (file: File | null) => {
+    if (!file) return;
+    setSheetBusy(true);
+    setSheetFeedback(null);
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      const res = await fetch("/api/progress-sheet", {
+        method: "POST",
+        body: formData,
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        rows?: SheetProgressRow[];
+        config?: SheetSyncConfig;
+        error?: string;
+      };
+      if (!res.ok) {
+        setSheetFeedback(data.error ?? "Could not parse uploaded spreadsheet.");
+        return;
+      }
+      if (data.config && Array.isArray(data.rows)) {
+        onSheetUpdated(data.rows, data.config);
+        setSheetFeedback(`Imported ${data.rows.length} rows from "${file.name}".`);
+      }
+    } catch {
+      setSheetFeedback("Failed to upload spreadsheet.");
+    } finally {
+      setSheetBusy(false);
+    }
+  };
+
+  const handleCopyWebhook = async () => {
+    try {
+      await navigator.clipboard.writeText(webhookUrl);
+      setCopiedWebhook(true);
+      window.setTimeout(() => setCopiedWebhook(false), 2000);
+    } catch {
+      setCopiedWebhook(false);
+    }
+  };
 
   const filteredAccountRows = employees.filter(
     (e) => accountFilter === "all" || e.verificationStatus === accountFilter
@@ -690,8 +793,147 @@ export default function AdminConsole({
         </div>
       </section>
 
-      {/* 4. Team Daily Task Points Graphs */}
-      <TeamDailyGraphs teams={teams} dailyLogs={dailyLogs} />
+      {/* 4. Progress Spreadsheet & Slack Auto-Sync */}
+      <section className="card">
+        <div className="card-header">
+          <div>
+            <h2>Progress Spreadsheet &amp; Slack Auto-Sync</h2>
+            <p className="card-sub">
+              Connect an Excel / Google Sheet or Slack channel — the Progress tab updates its graphs automatically with zero manual entry
+            </p>
+          </div>
+          <span className={`badge ${sheetConfig.lastRowCount > 0 ? "badge-success" : "badge-info"}`}>
+            {sheetConfig.lastRowCount > 0
+              ? `${sheetConfig.lastRowCount} rows synced`
+              : "Awaiting first sync"}
+          </span>
+        </div>
+
+        <form onSubmit={handleSaveAndSyncSheet} className="task-card" style={{ marginBottom: "14px" }}>
+          <div className="form-grid-two">
+            <label className="form-group">
+              <span>Live Spreadsheet URL (Excel .xlsx / Google Sheets / OneDrive / CSV)</span>
+              <input
+                type="url"
+                className="input-field"
+                value={sheetUrlInput}
+                onChange={(e) => setSheetUrlInput(e.target.value)}
+                placeholder="https://docs.google.com/spreadsheets/d/... or https://.../progress.xlsx"
+              />
+            </label>
+            <div className="form-grid-two">
+              <label className="form-group">
+                <span>Slack Channel</span>
+                <input
+                  type="text"
+                  className="input-field"
+                  value={slackChannelInput}
+                  onChange={(e) => setSlackChannelInput(e.target.value)}
+                  placeholder="#daily-progress"
+                />
+              </label>
+              <label className="form-group">
+                <span>Auto-Sync (mins)</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={60}
+                  className="input-field"
+                  value={autoSyncInput}
+                  onChange={(e) => setAutoSyncInput(Number(e.target.value) || 5)}
+                />
+              </label>
+            </div>
+          </div>
+
+          <div
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: "10px",
+              marginTop: "10px",
+            }}
+          >
+            <div className="row-actions" style={{ flexWrap: "wrap" }}>
+              <button type="submit" className="btn btn-primary btn-sm" disabled={sheetBusy}>
+                {sheetBusy ? "Syncing..." : "Save & Sync Now"}
+              </button>
+              <a
+                href="/api/progress-sheet?template=xlsx"
+                download="zerobots-progress-template.xlsx"
+                className="btn btn-secondary btn-sm"
+              >
+                ↓ Download Excel Template (.xlsx)
+              </a>
+              <label className="btn btn-secondary btn-sm" style={{ cursor: "pointer" }}>
+                ↑ Upload Excel / CSV
+                <input
+                  type="file"
+                  accept=".xlsx,.xls,.csv"
+                  style={{ display: "none" }}
+                  disabled={sheetBusy}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0] ?? null;
+                    void handleUploadSpreadsheet(file);
+                    e.currentTarget.value = "";
+                  }}
+                />
+              </label>
+            </div>
+            <div className="card-sub">
+              {sheetConfig.lastSyncedAt
+                ? `Last synced ${new Date(sheetConfig.lastSyncedAt).toLocaleString()} (${sheetConfig.lastSource ?? "Spreadsheet"}${sheetConfig.lastFileName ? ` • ${sheetConfig.lastFileName}` : ""})`
+                : "Upload a sheet, paste a live link, or post an Excel file in Slack."}
+            </div>
+          </div>
+
+          {(sheetFeedback || sheetConfig.lastError) && (
+            <div
+              className="card-sub"
+              style={{
+                marginTop: "10px",
+                color: sheetConfig.lastError ? "var(--danger, #e11d48)" : "var(--accent)",
+                fontWeight: 600,
+              }}
+            >
+              {sheetFeedback ?? `Last sync error: ${sheetConfig.lastError}`}
+            </div>
+          )}
+        </form>
+
+        <div className="policy-grid">
+          <div className="policy-item" style={{ gridColumn: "1 / -1" }}>
+            <div
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: "10px",
+              }}
+            >
+              <div>
+                <strong>Slack Auto-Sync Webhook Endpoint</strong>
+                <p className="card-sub" style={{ marginTop: "4px" }}>
+                  Point Slack Events API (<code>file_shared</code> / <code>message.channels</code>), Slack Workflow, or Zapier/Make to this URL. Uploading or updating an Excel/CSV file in Slack automatically updates the Progress graphs.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={handleCopyWebhook}
+              >
+                {copiedWebhook ? "✓ Copied URL" : "Copy Webhook URL"}
+              </button>
+            </div>
+            <div style={{ marginTop: "8px" }}>
+              <code style={{ wordBreak: "break-all" }}>{webhookUrl}</code>
+            </div>
+          </div>
+        </div>
+      </section>
 
       {/* 5. Domain & Google Authenticator Policy */}
       <section className="card">

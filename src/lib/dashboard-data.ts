@@ -103,6 +103,44 @@ export interface DailyTaskLog {
 
 export const INITIAL_DAILY_LOGS: DailyTaskLog[] = [];
 
+export interface SheetProgressRow {
+  id: string;
+  date: string; // YYYY-MM-DD
+  employeeCode: string;
+  employeeEmail: string;
+  employeeName: string;
+  team: string;
+  taskTitle: string;
+  status: "Completed" | "In Progress" | "Pending";
+  points: number; // 0..maxPoints
+  maxPoints: number;
+  source?: "slack-excel" | "sheet-url" | "file-upload";
+}
+
+export interface SheetSyncConfig {
+  sheetUrl: string;
+  slackChannel: string;
+  autoSyncMinutes: number;
+  lastSyncedAt: string | null;
+  lastSource: string | null;
+  lastFileName: string | null;
+  lastRowCount: number;
+  lastError: string | null;
+}
+
+export const DEFAULT_SHEET_CONFIG: SheetSyncConfig = {
+  sheetUrl: "",
+  slackChannel: "#daily-progress",
+  autoSyncMinutes: 5,
+  lastSyncedAt: null,
+  lastSource: null,
+  lastFileName: null,
+  lastRowCount: 0,
+  lastError: null,
+};
+
+export const INITIAL_SHEET_PROGRESS: SheetProgressRow[] = [];
+
 export interface TaskItem {
   id: string;
   title: string;

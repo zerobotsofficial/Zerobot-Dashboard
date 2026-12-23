@@ -5,8 +5,10 @@ import { getApp, getApps, initializeApp } from "firebase-admin/app";
 import { getFirestore, type Firestore } from "firebase-admin/firestore";
 import {
   ANNOUNCEMENTS,
+  DEFAULT_SHEET_CONFIG,
   EMPLOYEES,
   INITIAL_DAILY_LOGS,
+  INITIAL_SHEET_PROGRESS,
   INITIAL_TASKS,
   INITIAL_TEAMS,
   isPermanentAdminEmail,
@@ -15,6 +17,8 @@ import {
   type DailyTaskLog,
   type EmployeeItem,
   type ProjectItem,
+  type SheetProgressRow,
+  type SheetSyncConfig,
   type TaskItem,
   type TeamItem,
 } from "@/lib/dashboard-data";
@@ -39,6 +43,8 @@ export interface DashboardSnapshot {
   tasks: TaskItem[];
   teams: TeamItem[];
   dailyLogs: DailyTaskLog[];
+  sheetProgress: SheetProgressRow[];
+  sheetConfig: SheetSyncConfig;
   policy: SecurityPolicyState;
   acksByEmail: Record<string, string[]>;
 }
@@ -57,6 +63,12 @@ function getDefaultSnapshot(): DashboardSnapshot {
     tasks: INITIAL_TASKS,
     teams: INITIAL_TEAMS,
     dailyLogs: INITIAL_DAILY_LOGS,
+    sheetProgress: INITIAL_SHEET_PROGRESS,
+    sheetConfig: {
+      ...DEFAULT_SHEET_CONFIG,
+      sheetUrl: process.env.PROGRESS_SHEET_URL?.trim() || "",
+      slackChannel: process.env.SLACK_PROGRESS_CHANNEL?.trim() || "#daily-progress",
+    },
     policy: DEFAULT_POLICY,
     acksByEmail: {},
   };
@@ -306,6 +318,8 @@ export async function getDashboardSnapshot(): Promise<DashboardSnapshot> {
     tasks: readSqliteKey(db, "tasks", defaults.tasks),
     teams: readSqliteKey(db, "teams", defaults.teams),
     dailyLogs: readSqliteKey(db, "dailyLogs", defaults.dailyLogs),
+    sheetProgress: readSqliteKey(db, "sheetProgress", defaults.sheetProgress),
+    sheetConfig: readSqliteKey(db, "sheetConfig", defaults.sheetConfig),
     policy: readSqliteKey(db, "policy", defaults.policy),
     acksByEmail: readSqliteKey(db, "acksByEmail", defaults.acksByEmail),
   };
