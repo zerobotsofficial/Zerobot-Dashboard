@@ -81,6 +81,11 @@ export default function DashboardClient({
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
+  // Admin-only dashboard view switcher (lets Admin preview Executive / Manager / Employee views)
+  const isRealAdmin = user.role === "admin";
+  const [previewRole, setPreviewRole] = useState<EmployeeRole>("admin");
+  const [previewMemberId, setPreviewMemberId] = useState<string>("");
+
   // Shared server-backed state
   const [projects, setProjects] = useState<ProjectItem[]>(initialSnapshot.projects);
   const [announcements, setAnnouncements] = useState<AnnouncementItem[]>(
@@ -196,10 +201,55 @@ export default function DashboardClient({
     };
   }, []);
 
+  const activeRole: EmployeeRole = isRealAdmin ? previewRole : user.role;
+  const isPreviewing = isRealAdmin && previewRole !== "admin";
+
   const canManage =
-    user.role === "admin" || user.role === "executive" || user.role === "manager";
-  const isAdmin = user.role === "admin";
-  const isTeamLead = user.role === "manager";
+    activeRole === "admin" || activeRole === "executive" || activeRole === "manager";
+  const isAdmin = activeRole === "admin";
+  const isTeamLead = activeRole === "manager";
+
+  const loggedInMember = useMemo(() => {
+    return employees.find((e) => e.email.toLowerCase() === userEmailKey) ?? null;
+  }, [employees, userEmailKey]);
+
+  const previewCandidates = useMemo(() => {
+    if (!isPreviewing) return [];
+    return employees.filter(
+      (e) => e.role === previewRole && e.verificationStatus === "verified"
+    );
+  }, [employees, isPreviewing, previewRole]);
+
+  const activeMember = useMemo(() => {
+    if (!isPreviewing) return loggedInMember;
+    const chosen = previewCandidates.find((e) => e.id === previewMemberId);
+    return chosen ?? previewCandidates[0] ?? loggedInMember;
+  }, [isPreviewing, previewCandidates, previewMemberId, loggedInMember]);
+
+  const activeEmail = activeMember?.email ?? user.email;
+  const activeName = activeMember?.name ?? user.name;
+
+  const handleSelectPreviewRole = (nextRole: EmployeeRole) => {
+    setPreviewRole(nextRole);
+    setTaskAssigneeFilter("all");
+    if (nextRole !== "admin") {
+      const firstMatch = employees.find(
+        (e) => e.role === nextRole && e.verificationStatus === "verified"
+      );
+      setPreviewMemberId(firstMatch?.id ?? "");
+      if (section === "admin") {
+        setSection("overview");
+      }
+      notify(
+        `Viewing ${nextRole.charAt(0).toUpperCase() + nextRole.slice(1)} Dashboard${
+          firstMatch ? ` (${firstMatch.name})` : ""
+        }`
+      );
+    } else {
+      setPreviewMemberId("");
+      notify("Returned to Admin Dashboard");
+    }
+  };
 
   const initials = useMemo(() => {
     return (
@@ -222,18 +272,14 @@ export default function DashboardClient({
     [employees]
   );
 
-  const loggedInMember = useMemo(() => {
-    return employees.find((e) => e.email.toLowerCase() === userEmailKey) ?? null;
-  }, [employees, userEmailKey]);
-
   const canAssignTo = (target: EmployeeItem): boolean => {
     if (target.verificationStatus !== "verified" || target.role === "admin") return false;
-    if (user.role === "admin" || user.role === "executive") {
+    if (activeRole === "admin" || activeRole === "executive") {
       return true;
     }
-    if (user.role === "manager") {
-      if (loggedInMember && loggedInMember.role === "manager") {
-        return target.reportsTo === loggedInMember.id;
+    if (activeRole === "manager") {
+      if (activeMember && activeMember.role === "manager") {
+        return target.reportsTo === activeMember.id;
       }
       return target.role === "employee";
     }
@@ -243,7 +289,7 @@ export default function DashboardClient({
   const assignableEmployees = useMemo(
     () => employees.filter((emp) => canAssignTo(emp)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [employees, user.role, loggedInMember]
+    [employees, activeRole, activeMember]
   );
 
   const employeeById = useMemo(() => {
@@ -262,23 +308,23 @@ export default function DashboardClient({
     return { avgProgress, pendingVerificationCount, verifiedCount, unreadAnnouncements };
   }, [projects, employees, announcements, ackedIds]);
 
-  const myTeam = loggedInMember?.department ?? null;
+  const myTeam = activeMember?.department ?? null;
 
   const visibleTaskTeams = useMemo(() => {
-    if (user.role === "employee" && myTeam) {
+    if (activeRole === "employee" && myTeam) {
       return teams.filter((t) => t.name === myTeam);
     }
-    if (user.role === "manager" && loggedInMember && loggedInMember.role === "manager") {
+    if (activeRole === "manager" && activeMember && activeMember.role === "manager") {
       const myTeamNames = new Set(
-        assignableEmployees.map((e) => e.department).concat(loggedInMember.department)
+        assignableEmployees.map((e) => e.department).concat(activeMember.department)
       );
       const filtered = teams.filter(
-        (t) => t.leadId === loggedInMember.id || myTeamNames.has(t.name)
+        (t) => t.leadId === activeMember.id || myTeamNames.has(t.name)
       );
       return filtered.length > 0 ? filtered : teams;
     }
     return teams;
-  }, [teams, user.role, myTeam, loggedInMember, assignableEmployees]);
+  }, [teams, activeRole, myTeam, activeMember, assignableEmployees]);
 
   const filteredTasks = useMemo(() => {
     const leaderNames = new Set(
@@ -287,30 +333,30 @@ export default function DashboardClient({
         .map((e) => e.name.trim().toLowerCase())
     );
     const myLeadName =
-      loggedInMember?.reportsTo
-        ? employeeById.get(loggedInMember.reportsTo)?.name.trim().toLowerCase() ?? null
+      activeMember?.reportsTo
+        ? employeeById.get(activeMember.reportsTo)?.name.trim().toLowerCase() ?? null
         : null;
 
     return tasks.filter((task) => {
       const assignee = employeeById.get(task.assigneeId);
       const taskTeam = task.team ?? assignee?.department;
 
-      if (user.role === "employee") {
+      if (activeRole === "employee") {
         if (myTeam && taskTeam !== myTeam) return false;
         const assignedByLower = task.assignedBy.trim().toLowerCase();
-        const isMyTask = Boolean(loggedInMember && task.assigneeId === loggedInMember.id);
+        const isMyTask = Boolean(activeMember && task.assigneeId === activeMember.id);
         if (!isMyTask && !leaderNames.has(assignedByLower)) return false;
-        if (!isMyTask && loggedInMember && loggedInMember.role === "employee") {
+        if (!isMyTask && activeMember && activeMember.role === "employee") {
           const isFromMyLead = myLeadName ? assignedByLower === myLeadName : true;
           if (!isFromMyLead) return false;
         }
       }
 
-      if (user.role === "manager" && loggedInMember && loggedInMember.role === "manager") {
-        const isMyMemberTask = assignee?.reportsTo === loggedInMember.id;
-        const isAssignedToMe = task.assigneeId === loggedInMember.id;
+      if (activeRole === "manager" && activeMember && activeMember.role === "manager") {
+        const isMyMemberTask = assignee?.reportsTo === activeMember.id;
+        const isAssignedToMe = task.assigneeId === activeMember.id;
         const isAssignedByMe =
-          task.assignedBy.trim().toLowerCase() === loggedInMember.name.trim().toLowerCase();
+          task.assignedBy.trim().toLowerCase() === activeMember.name.trim().toLowerCase();
         if (!isMyMemberTask && !isAssignedToMe && !isAssignedByMe) return false;
       }
 
@@ -331,8 +377,8 @@ export default function DashboardClient({
     tasks,
     employees,
     employeeById,
-    user.role,
-    loggedInMember,
+    activeRole,
+    activeMember,
     myTeam,
     taskAssigneeFilter,
     taskStatusFilter,
@@ -507,7 +553,7 @@ export default function DashboardClient({
   const openAssignModal = (assignee?: EmployeeItem, team?: DepartmentName) => {
     if (assignableEmployees.length === 0) {
       notify(
-        user.role === "admin" || user.role === "executive"
+        activeRole === "admin" || activeRole === "executive"
           ? "No verified Executives, Managers, or Employees available to assign tasks."
           : "No verified team Employees available under your team."
       );
@@ -536,7 +582,7 @@ export default function DashboardClient({
     admin: "Admin Console — Teams, Accounts & Access",
   };
 
-  const roleLabel = isTeamLead ? "Team Lead" : user.role;
+  const roleLabel = isTeamLead ? "Team Lead" : activeRole;
 
   return (
     <div className="app-shell">
@@ -618,6 +664,66 @@ export default function DashboardClient({
       </aside>
 
       <div className="main-wrapper">
+        {isRealAdmin && (
+          <div className={`admin-preview-bar ${isPreviewing ? "previewing" : ""}`} role="region" aria-label="Admin dashboard view switcher">
+            <div className="admin-preview-left">
+              <span className="admin-preview-label">
+                {isPreviewing ? "👁 Previewing Dashboard:" : "⚙ Admin View Switcher:"}
+              </span>
+              <div className="admin-preview-pills" role="tablist" aria-label="Switch dashboard view">
+                {(
+                  [
+                    ["admin", "Admin"],
+                    ["executive", "Executive"],
+                    ["manager", "Manager"],
+                    ["employee", "Employee"],
+                  ] as const
+                ).map(([roleKey, label]) => (
+                  <button
+                    key={roleKey}
+                    type="button"
+                    role="tab"
+                    aria-selected={previewRole === roleKey}
+                    className={`admin-preview-pill ${previewRole === roleKey ? "active" : ""}`}
+                    onClick={() => handleSelectPreviewRole(roleKey)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="admin-preview-right">
+              {isPreviewing && previewCandidates.length > 0 && (
+                <label className="admin-preview-member">
+                  <span>As:</span>
+                  <select
+                    className="compact-select"
+                    value={activeMember?.id ?? ""}
+                    onChange={(e) => setPreviewMemberId(e.target.value)}
+                    aria-label="Preview as specific member"
+                  >
+                    {previewCandidates.map((emp) => (
+                      <option key={emp.id} value={emp.id}>
+                        {emp.name} ({emp.department})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {isPreviewing && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => handleSelectPreviewRole("admin")}
+                >
+                  ← Back to Admin
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
         <header className="topbar">
           <div className="topbar-left">
             <button
@@ -701,8 +807,11 @@ export default function DashboardClient({
             <div>
               <h1>{sectionTitles[section]}</h1>
               <p className="subtitle">
-                Signed in as {user.name} ({roleLabel}) •{" "}
-                {user.totpEnrolled ? "Google Authenticator active" : "Shared SQLite workspace"}
+                {isPreviewing
+                  ? `Previewing ${roleLabel} Dashboard as ${activeName} (${activeEmail}) • Logged in as Admin`
+                  : `Signed in as ${user.name} (${roleLabel}) • ${
+                      user.totpEnrolled ? "Google Authenticator active" : "Shared SQLite workspace"
+                    }`}
               </p>
             </div>
             <div className="header-actions">
@@ -822,7 +931,7 @@ export default function DashboardClient({
                     <div>
                       <h2>Team Tasks by Department</h2>
                       <p className="card-sub">
-                        {user.role === "employee"
+                        {activeRole === "employee"
                           ? "Showing tasks assigned by your Team Lead • Click + to view or submit"
                           : "Click the + icon on any team to view, edit, or assign tasks"}
                       </p>
@@ -1019,8 +1128,8 @@ export default function DashboardClient({
                 employees={employees}
                 teams={teams}
                 tasks={tasks}
-                currentUserEmail={user.email}
-                currentUserRole={user.role}
+                currentUserEmail={activeEmail}
+                currentUserRole={activeRole}
                 selectedLeadId={selectedLeadId}
                 onSelectLead={setSelectedLeadId}
                 onInspectEmployee={(emp) => setEditingEmployee(emp)}
@@ -1035,7 +1144,7 @@ export default function DashboardClient({
                 <div>
                   <h2>Team Lead Task Board</h2>
                   <p className="card-sub">
-                    {user.role === "employee"
+                    {activeRole === "employee"
                       ? "Showing tasks assigned by your Team Lead • Click + to expand and submit tasks"
                       : "Click the + icon on any team to expand, edit, or assign team tasks"}
                   </p>
@@ -1096,9 +1205,9 @@ export default function DashboardClient({
 
           {section === "progress" && (
             <ProgressView
-              currentUserEmail={user.email}
-              currentUserName={loggedInMember?.name ?? user.name}
-              currentUserRole={user.role}
+              currentUserEmail={activeEmail}
+              currentUserName={activeName}
+              currentUserRole={activeRole}
               employees={employees}
               teams={teams}
               tasks={tasks}
@@ -1294,8 +1403,8 @@ export default function DashboardClient({
 
       {taskModalAssigneeId !== null && (
         <AssignTaskModal
-          userRole={user.role}
-          userName={user.name}
+          userRole={activeRole}
+          userName={activeName}
           initialTeam={taskModalTeam}
           initialAssigneeId={taskModalAssigneeId}
           visibleTeams={visibleTaskTeams}
