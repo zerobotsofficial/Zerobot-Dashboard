@@ -3,38 +3,47 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import AdminConsole from "@/components/AdminConsole";
-import DailyTasksView from "@/components/DailyTasksView";
+import BoardsView from "@/components/BoardsView";
 import {
   AssignOrgMemberModal,
   AssignTaskModal,
   EditEmployeeModal,
   EditMyProfileModal,
   EditTaskModal,
+  LogUpdateModal,
   NewAnnouncementModal,
   NewEmployeeModal,
   NewProjectModal,
+  SprintModal,
 } from "@/components/DashboardModals";
 import OrgChart from "@/components/OrgChart";
 import ProgressView from "@/components/ProgressView";
 import ProjectsView, { type ProjectSortField } from "@/components/ProjectsView";
+import TeamDailyGraphs from "@/components/TeamDailyGraphs";
 import TeamTasksAccordion from "@/components/TeamTasksAccordion";
+import TeamWorkUpdatesView from "@/components/TeamWorkUpdatesView";
 import {
   evaluateTaskPoints,
   formatEmployeeRoleLabel,
   formatShortDate,
+  getTaskType,
+  isInReportingSubtree,
   type AnnouncementItem,
   type DailyTaskLog,
   type DepartmentName,
   type EmployeeItem,
   type ProjectItem,
+  type SprintItem,
   type TaskItem,
   type TeamItem,
+  type WorkItemType,
 } from "@/lib/dashboard-data";
 import type { DashboardSnapshot, SecurityPolicyState } from "@/lib/db";
 import type { EmployeeRole } from "@/types/next-auth";
 
 type SectionId =
   | "overview"
+  | "boards"
   | "org"
   | "tasks"
   | "daily"
@@ -86,6 +95,7 @@ export default function DashboardClient({
     initialSnapshot.announcements
   );
   const [employees, setEmployees] = useState<EmployeeItem[]>(initialSnapshot.employees);
+  const [sprints, setSprints] = useState<SprintItem[]>(initialSnapshot.sprints ?? []);
   const [tasks, setTasks] = useState<TaskItem[]>(initialSnapshot.tasks);
   const [teams, setTeams] = useState<TeamItem[]>(initialSnapshot.teams);
   const [dailyLogs, setDailyLogs] = useState<DailyTaskLog[]>(initialSnapshot.dailyLogs ?? []);
@@ -101,7 +111,16 @@ export default function DashboardClient({
   const [showNewAnnouncementModal, setShowNewAnnouncementModal] = useState(false);
   const [showNewEmployeeModal, setShowNewEmployeeModal] = useState(false);
   const [showAssignOrgModal, setShowAssignOrgModal] = useState(false);
+  const [showSprintModal, setShowSprintModal] = useState(false);
+  const [editingSprint, setEditingSprint] = useState<SprintItem | null>(null);
+  const [logUpdateModal, setLogUpdateModal] = useState<{
+    taskId: string | null;
+    requestedStatus: TaskItem["status"] | null;
+  } | null>(null);
   const [taskModalAssigneeId, setTaskModalAssigneeId] = useState<string | null>(null);
+  const [taskModalType, setTaskModalType] = useState<WorkItemType>("story");
+  const [taskModalSprintId, setTaskModalSprintId] = useState<string | null>(null);
+  const [taskModalParentFeatureId, setTaskModalParentFeatureId] = useState<string | null>(null);
   const [taskModalTeam, setTaskModalTeam] = useState<DepartmentName>(
     initialSnapshot.teams[0]?.name ?? "Unassigned"
   );
@@ -118,28 +137,48 @@ export default function DashboardClient({
     window.setTimeout(() => setToast((curr) => (curr === msg ? null : curr)), 2600);
   };
 
-  const persistPatch = (patch: Partial<DashboardSnapshot>) => {
-    void fetch("/api/dashboard", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(patch),
-    }).catch(() => {
+  const apiRequest = async <T,>(
+    url: string,
+    method: "POST" | "PATCH" | "PUT" | "DELETE",
+    body?: unknown
+  ): Promise<T | null> => {
+    try {
+      const res = await fetch(url, {
+        method,
+        headers: body !== undefined ? { "Content-Type": "application/json" } : undefined,
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+      });
+      const data = (await res.json().catch(() => ({}))) as T & { error?: string };
+      if (!res.ok) {
+        notify(data.error ?? "Request failed");
+        void refreshFromServer();
+        return null;
+      }
+      return data;
+    } catch {
       notify("Could not sync changes to server");
-    });
+      return null;
+    }
   };
 
   const refreshFromServer = async () => {
     const res = await fetch("/api/dashboard", { cache: "no-store" });
     if (!res.ok) return;
-    const snap = (await res.json()) as DashboardSnapshot;
+    const snap = (await res.json()) as DashboardSnapshot & {
+      enrolledTotpEmails?: string[];
+    };
     setProjects(snap.projects);
     setAnnouncements(snap.announcements);
     setEmployees(snap.employees);
+    setSprints(snap.sprints ?? []);
     setTasks(snap.tasks);
     setTeams(snap.teams);
     setDailyLogs(snap.dailyLogs ?? []);
     setPolicy(snap.policy);
     setAcksByEmail(snap.acksByEmail ?? {});
+    if (Array.isArray(snap.enrolledTotpEmails)) {
+      setEnrolledTotpEmails(snap.enrolledTotpEmails);
+    }
   };
 
   useEffect(() => {
@@ -156,8 +195,7 @@ export default function DashboardClient({
     };
   }, []);
 
-  const canManage =
-    user.role === "admin" || user.role === "executive" || user.role === "manager";
+  const canManage = user.role === "admin" || user.role === "manager";
   const isAdmin = user.role === "admin";
   const isTeamLead = user.role === "manager";
 
@@ -175,10 +213,7 @@ export default function DashboardClient({
   const query = search.trim().toLowerCase();
 
   const teamLeads = useMemo(
-    () =>
-      employees.filter(
-        (e) => e.role === "manager" || e.role === "executive" || e.role === "admin"
-      ),
+    () => employees.filter((e) => e.role === "manager" || e.role === "admin"),
     [employees]
   );
 
@@ -186,16 +221,29 @@ export default function DashboardClient({
     return employees.find((e) => e.email.toLowerCase() === userEmailKey) ?? null;
   }, [employees, userEmailKey]);
 
+  const managers = useMemo(
+    () =>
+      employees.filter(
+        (e) => e.role === "manager" && e.verificationStatus === "verified"
+      ),
+    [employees]
+  );
+
+  const features = useMemo(
+    () => tasks.filter((t) => getTaskType(t) === "feature"),
+    [tasks]
+  );
+
   const canAssignTo = (target: EmployeeItem): boolean => {
     if (target.verificationStatus !== "verified" || target.role === "admin") return false;
-    if (user.role === "admin" || user.role === "executive") {
+    if (user.role === "admin") {
       return true;
     }
-    if (user.role === "manager") {
-      if (loggedInMember && loggedInMember.role === "manager") {
-        return target.reportsTo === loggedInMember.id;
-      }
-      return target.role === "employee";
+    if (user.role === "manager" && loggedInMember) {
+      return (
+        target.id === loggedInMember.id ||
+        isInReportingSubtree(loggedInMember.id, target.id, employees)
+      );
     }
     return false;
   };
@@ -243,7 +291,7 @@ export default function DashboardClient({
   const filteredTasks = useMemo(() => {
     const leaderNames = new Set(
       employees
-        .filter((e) => e.role === "manager" || e.role === "executive")
+        .filter((e) => e.role === "manager" || e.role === "admin")
         .map((e) => e.name.trim().toLowerCase())
     );
     const myLeadName =
@@ -374,73 +422,88 @@ export default function DashboardClient({
     document.documentElement.setAttribute("data-theme", next);
   };
 
-  const handleUpdateProject = (id: string, patch: Partial<ProjectItem>) => {
-    const nextProjects = projects.map((p) => {
-      if (p.id !== id) return p;
-      const next = { ...p, ...patch };
-      if (patch.progress === 100) next.status = "Completed";
-      else if (patch.status === "Completed" && patch.progress === undefined) next.progress = 100;
-      return next;
-    });
-    setProjects(nextProjects);
-    persistPatch({ projects: nextProjects });
+  const handleUpdateProject = async (id: string, patch: Partial<ProjectItem>) => {
+    const data = await apiRequest<{ projects: ProjectItem[] }>(
+      `/api/projects/${encodeURIComponent(id)}`,
+      "PATCH",
+      patch
+    );
+    if (!data) return;
+    setProjects(data.projects);
     notify("Initiative updated");
   };
 
-  const handleUpdateEmployee = (empId: string, patch: Partial<EmployeeItem>, message?: string) => {
-    const nextEmployees = employees.map((e) => (e.id === empId ? { ...e, ...patch } : e));
-    setEmployees(nextEmployees);
-    setEditingEmployee((curr) => (curr && curr.id === empId ? { ...curr, ...patch } : curr));
-    persistPatch({ employees: nextEmployees });
+  const handleUpdateEmployee = async (
+    empId: string,
+    patch: Partial<EmployeeItem>,
+    message?: string
+  ) => {
+    const data = await apiRequest<{
+      snapshot: DashboardSnapshot;
+      enrolledTotpEmails: string[];
+    }>("/api/dashboard", "PUT", { employeeId: empId, patch });
+    if (!data?.snapshot) return;
+    setEmployees(data.snapshot.employees);
+    setAcksByEmail(data.snapshot.acksByEmail ?? {});
+    if (Array.isArray(data.enrolledTotpEmails)) {
+      setEnrolledTotpEmails(data.enrolledTotpEmails);
+    }
+    setEditingEmployee((curr) =>
+      curr && curr.id === empId
+        ? data.snapshot.employees.find((e) => e.id === empId) ?? null
+        : curr
+    );
     if (message) notify(message);
   };
 
-  const handleUpdateTaskStatus = (taskId: string, status: TaskItem["status"]) => {
-    const todayStr = formatShortDate(new Date());
-    let earnedMessage = `Task marked ${status}`;
-
-    const nextTasks = tasks.map((t) => {
-      if (t.id !== taskId) return t;
-      const next: TaskItem = {
-        ...t,
-        status,
-        submittedDate: status === "Done" ? t.submittedDate ?? todayStr : null,
-      };
-      if (status === "Done") {
-        const pts = evaluateTaskPoints(next);
-        earnedMessage = pts.onTime
+  const handleUpdateTaskStatus = async (taskId: string, status: TaskItem["status"]) => {
+    const data = await apiRequest<{ task: TaskItem; tasks: TaskItem[] }>(
+      `/api/tasks/${encodeURIComponent(taskId)}`,
+      "PATCH",
+      { status }
+    );
+    if (!data) return;
+    setTasks(data.tasks);
+    if (status === "Done") {
+      const pts = evaluateTaskPoints(data.task);
+      notify(
+        pts.onTime
           ? `Task submitted on date! +${pts.totalPoints} pts`
-          : `Task submitted! +${pts.totalPoints} pts`;
-      }
-      return next;
-    });
-    setTasks(nextTasks);
-    persistPatch({ tasks: nextTasks });
-    notify(earnedMessage);
+          : `Task submitted! +${pts.totalPoints} pts`
+      );
+    } else {
+      notify(`Task marked ${status}`);
+    }
   };
 
   const handleSubmitTask = (taskId: string) => {
-    handleUpdateTaskStatus(taskId, "Done");
+    if (user.role === "employee") {
+      setLogUpdateModal({ taskId, requestedStatus: "Done" });
+      return;
+    }
+    void handleUpdateTaskStatus(taskId, "Done");
   };
 
-  const handleDeleteTask = (taskId: string) => {
-    const nextTasks = tasks.filter((t) => t.id !== taskId);
-    setTasks(nextTasks);
-    persistPatch({ tasks: nextTasks });
+  const handleDeleteTask = async (taskId: string) => {
+    const data = await apiRequest<{ tasks: TaskItem[] }>(
+      `/api/tasks/${encodeURIComponent(taskId)}`,
+      "DELETE"
+    );
+    if (!data) return;
+    setTasks(data.tasks);
     notify("Task removed");
   };
 
-  const handleToggleAck = (id: string) => {
-    const nextList = ackedIds.includes(id)
-      ? ackedIds.filter((x) => x !== id)
-      : [...ackedIds, id];
-    const nextMap = { ...acksByEmail, [userEmailKey]: nextList };
-    setAcksByEmail(nextMap);
-    persistPatch({ acksByEmail: nextMap });
+  const handleToggleAck = async (id: string) => {
+    const data = await apiRequest<{ acksByEmail: Record<string, string[]> }>(
+      `/api/announcements/${encodeURIComponent(id)}`,
+      "PATCH"
+    );
+    if (!data) return;
+    setAcksByEmail(data.acksByEmail);
   };
 
-  const handleSetupAuthenticator = async () => {
-    await fetch("/api/totp/setup", { method: "DELETE" });
+  const handleSetupAuthenticator = () => {
     router.push("/authenticator");
     router.refresh();
   };
@@ -465,11 +528,20 @@ export default function DashboardClient({
   };
 
   const openAssignModal = (assignee?: EmployeeItem, team?: DepartmentName) => {
+    if (user.role === "employee") {
+      setTaskModalType("story");
+      setTaskModalSprintId(null);
+      setTaskModalParentFeatureId(null);
+      setTaskModalTeam(loggedInMember?.department ?? "Unassigned");
+      setTaskModalAssigneeId(loggedInMember?.id ?? "");
+      return;
+    }
+
     if (assignableEmployees.length === 0) {
       notify(
-        user.role === "admin" || user.role === "executive"
-          ? "No verified Executives, Managers, or Employees available to assign tasks."
-          : "No verified team Employees available under your team."
+        user.role === "admin"
+          ? "No verified Managers or Employees available to assign tasks."
+          : "No verified team members available under your reporting line."
       );
       return;
     }
@@ -482,15 +554,74 @@ export default function DashboardClient({
       assignableEmployees.find((e) => e.department === resolvedTeam) ??
       assignableEmployees[0];
 
+    setTaskModalType("story");
+    setTaskModalSprintId(null);
+    setTaskModalParentFeatureId(null);
     setTaskModalTeam(resolvedTeam);
     setTaskModalAssigneeId(fallbackTarget?.id ?? "");
   };
 
+  const openNewWorkItemModal = (opts: {
+    type: WorkItemType;
+    sprintId?: string | null;
+    parentFeatureId?: string | null;
+  }) => {
+    const resolvedType: WorkItemType = user.role === "admin" ? opts.type : "story";
+    if (resolvedType === "feature" && managers.length === 0) {
+      notify("No verified Managers available. Create or promote a Manager first.");
+      return;
+    }
+    if (user.role === "employee") {
+      setTaskModalType("story");
+      setTaskModalSprintId(opts.sprintId ?? null);
+      setTaskModalParentFeatureId(opts.parentFeatureId ?? null);
+      setTaskModalTeam(loggedInMember?.department ?? "Unassigned");
+      setTaskModalAssigneeId(loggedInMember?.id ?? "");
+      return;
+    }
+    const candidates = resolvedType === "feature" ? managers : assignableEmployees;
+    if (candidates.length === 0) {
+      notify(
+        resolvedType === "feature"
+          ? "No verified Managers available to assign this Feature."
+          : "No verified team members available to assign this User Story."
+      );
+      return;
+    }
+    setTaskModalType(resolvedType);
+    setTaskModalSprintId(opts.sprintId ?? null);
+    setTaskModalParentFeatureId(opts.parentFeatureId ?? null);
+    setTaskModalTeam(candidates[0]?.department ?? teams[0]?.name ?? "Unassigned");
+    setTaskModalAssigneeId(candidates[0]?.id ?? "");
+  };
+
+  const pendingApprovalsCount = useMemo(() => {
+    if (user.role === "admin") {
+      return dailyLogs.filter((l) => l.status === "Pending Approval").length;
+    }
+    if (user.role === "manager" && loggedInMember) {
+      return dailyLogs.filter(
+        (l) =>
+          l.status === "Pending Approval" &&
+          l.employeeId !== loggedInMember.id &&
+          isInReportingSubtree(loggedInMember.id, l.employeeId, employees)
+      ).length;
+    }
+    return dailyLogs.filter(
+      (l) =>
+        l.status === "Pending Approval" &&
+        (loggedInMember
+          ? l.employeeId === loggedInMember.id
+          : l.employeeId === userEmailKey)
+    ).length;
+  }, [dailyLogs, user.role, loggedInMember, employees, userEmailKey]);
+
   const sectionTitles: Record<SectionId, string> = {
     overview: "ZEROBOTS Overview",
+    boards: "Sprint Boards — Features & User Stories",
     org: "Organizational Chart",
-    tasks: "Team Task Assignments",
-    daily: "Daily Task Updates & Approvals",
+    tasks: "Team Work & Daily Updates",
+    daily: "Team Work & Daily Updates",
     progress: "Your Progress & Team Points",
     projects: "Projects",
     announcements: "Company Announcements",
@@ -515,9 +646,9 @@ export default function DashboardClient({
           {(
             [
               ["overview", "◈", "Overview", null],
+              ["boards", "▦", "Boards", sprints.length || null],
+              ["tasks", "✓", "Work & Updates", pendingApprovalsCount || filteredTasks.filter((t) => t.status !== "Done").length || null],
               ["org", "☍", "Org Chart", null],
-              ["tasks", "✓", "Team Tasks", filteredTasks.filter((t) => t.status !== "Done").length],
-              ["daily", "◷", "Daily Updates", isAdmin ? null : dailyLogs.filter((l) => l.status === "Pending Approval").length || null],
               ["progress", "★", "Progress", null],
               ["projects", "◫", "Projects", projects.length],
               ["announcements", "◈", "Announcements", kpis.unreadAnnouncements || null],
@@ -700,7 +831,7 @@ export default function DashboardClient({
                   <div className="kpi-top">
                     <span className="kpi-label">Org Members</span>
                     <span className="badge badge-info">
-                      {employees.filter((e) => e.role === "manager" || e.role === "executive").length} leads
+                      {employees.filter((e) => e.role === "manager").length} leads
                     </span>
                   </div>
                   <div className="kpi-value">{employees.filter((e) => e.role !== "admin").length}</div>
@@ -822,7 +953,13 @@ export default function DashboardClient({
                     employees={employees}
                     employeeById={employeeById}
                     canManage={canManage}
-                    onUpdateStatus={handleUpdateTaskStatus}
+                    onUpdateStatus={(taskId, status) => {
+                      if (user.role === "employee") {
+                        setLogUpdateModal({ taskId, requestedStatus: status });
+                        return;
+                      }
+                      void handleUpdateTaskStatus(taskId, status);
+                    }}
                     onSubmitTask={handleSubmitTask}
                     onEditTask={(task) => setEditingTask(task)}
                     onDeleteTask={handleDeleteTask}
@@ -988,112 +1125,112 @@ export default function DashboardClient({
             </section>
           )}
 
-          {section === "tasks" && (
-            <section className="card">
-              <div className="card-header">
-                <div>
-                  <h2>Team Lead Task Board</h2>
-                  <p className="card-sub">
-                    {user.role === "employee"
-                      ? "Showing tasks assigned by your Team Lead • Click + to expand and submit tasks"
-                      : "Click the + icon on any team to expand, edit, or assign team tasks"}
-                  </p>
-                </div>
-                <div className="chart-controls">
-                  {canManage && (
-                    <select
-                      className="compact-select"
-                      value={taskAssigneeFilter}
-                      onChange={(e) => setTaskAssigneeFilter(e.target.value)}
-                      aria-label="Filter tasks by assignee"
-                    >
-                      <option value="all">{isTeamLead ? "All My Members" : "All Members"}</option>
-                      {(isTeamLead ? assignableEmployees : employees).map((emp) => (
-                        <option key={emp.id} value={emp.id}>
-                          {emp.name}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-                  <select
-                    className="compact-select"
-                    value={taskStatusFilter}
-                    onChange={(e) => setTaskStatusFilter(e.target.value)}
-                    aria-label="Filter tasks by status"
-                  >
-                    <option value="all">All Statuses</option>
-                    <option value="To Do">To Do</option>
-                    <option value="In Progress">In Progress</option>
-                    <option value="Done">Done</option>
-                  </select>
-                  {canManage && (
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      onClick={() => openAssignModal()}
-                    >
-                      + Assign Task
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              <TeamTasksAccordion
-                teams={visibleTaskTeams}
-                tasks={filteredTasks}
-                employees={employees}
-                employeeById={employeeById}
-                canManage={canManage}
-                onUpdateStatus={handleUpdateTaskStatus}
-                onSubmitTask={handleSubmitTask}
-                onEditTask={(task) => setEditingTask(task)}
-                onDeleteTask={handleDeleteTask}
-                onAssignForTeam={(team) => openAssignModal(undefined, team)}
-              />
-            </section>
-          )}
-
-          {section === "daily" && (
-            <DailyTasksView
+          {(section === "tasks" || section === "daily") && (
+            <TeamWorkUpdatesView
               currentUserEmail={user.email}
               currentUserName={loggedInMember?.name ?? user.name}
               currentUserRole={user.role}
+              loggedInMember={loggedInMember}
               employees={employees}
-              teams={teams}
+              teams={visibleTaskTeams}
+              sprints={sprints}
+              tasks={filteredTasks}
+              allTasksForUser={tasks}
               dailyLogs={dailyLogs}
-              onCreateLog={(log) => {
-                const nextLogs = [log, ...dailyLogs];
-                setDailyLogs(nextLogs);
-                persistPatch({ dailyLogs: nextLogs });
-                notify(`Submitted daily update: "${log.title}"`);
-              }}
-              onUpdateLog={(logId, patch, message) => {
-                const nextLogs = dailyLogs.map((l) =>
-                  l.id === logId ? { ...l, ...patch } : l
-                );
-                setDailyLogs(nextLogs);
-                persistPatch({ dailyLogs: nextLogs });
+              assignableEmployees={assignableEmployees}
+              taskAssigneeFilter={taskAssigneeFilter}
+              taskStatusFilter={taskStatusFilter}
+              onTaskAssigneeFilterChange={setTaskAssigneeFilter}
+              onTaskStatusFilterChange={setTaskStatusFilter}
+              onOpenAssignTask={(team) => openAssignModal(undefined, team)}
+              onOpenLogUpdate={(opts) =>
+                setLogUpdateModal({
+                  taskId: opts.taskId ?? null,
+                  requestedStatus: opts.requestedStatus ?? null,
+                })
+              }
+              onUpdateTaskStatus={handleUpdateTaskStatus}
+              onEditTask={(task) => setEditingTask(task)}
+              onDeleteTask={handleDeleteTask}
+              onReviewLog={async (logId, patch, message) => {
+                const data = await apiRequest<{
+                  dailyLogs: DailyTaskLog[];
+                  tasks?: TaskItem[];
+                }>(`/api/daily-logs/${encodeURIComponent(logId)}`, "PATCH", patch);
+                if (!data) return;
+                setDailyLogs(data.dailyLogs);
+                if (Array.isArray(data.tasks)) {
+                  setTasks(data.tasks);
+                }
                 notify(message);
               }}
-              onDeleteLog={(logId) => {
-                const nextLogs = dailyLogs.filter((l) => l.id !== logId);
-                setDailyLogs(nextLogs);
-                persistPatch({ dailyLogs: nextLogs });
+              onDeleteLog={async (logId) => {
+                const data = await apiRequest<{ dailyLogs: DailyTaskLog[] }>(
+                  `/api/daily-logs/${encodeURIComponent(logId)}`,
+                  "DELETE"
+                );
+                if (!data) return;
+                setDailyLogs(data.dailyLogs);
                 notify("Daily update removed");
               }}
             />
           )}
 
-          {section === "progress" && (
-            <ProgressView
-              currentUserEmail={user.email}
-              currentUserName={user.name}
+          {section === "boards" && (
+            <BoardsView
               currentUserRole={user.role}
+              currentUserName={loggedInMember?.name ?? user.name}
+              loggedInMember={loggedInMember}
               employees={employees}
               teams={teams}
+              sprints={sprints}
               tasks={tasks}
-              onSubmitTask={handleSubmitTask}
+              dailyLogs={dailyLogs}
+              searchQuery={search}
+              onOpenNewSprint={() => {
+                setEditingSprint(null);
+                setShowSprintModal(true);
+              }}
+              onEditSprint={(sprint) => {
+                setEditingSprint(sprint);
+                setShowSprintModal(true);
+              }}
+              onDeleteSprint={async (sprint) => {
+                const data = await apiRequest<{
+                  sprints: SprintItem[];
+                  tasks: TaskItem[];
+                }>(`/api/sprints/${encodeURIComponent(sprint.id)}`, "DELETE");
+                if (!data) return;
+                setSprints(data.sprints);
+                setTasks(data.tasks);
+                notify(`Removed "${sprint.name}"`);
+              }}
+              onOpenNewWorkItem={openNewWorkItemModal}
+              onOpenLogUpdate={(opts) =>
+                setLogUpdateModal({
+                  taskId: opts.taskId ?? null,
+                  requestedStatus: opts.requestedStatus ?? null,
+                })
+              }
+              onUpdateTaskStatus={handleUpdateTaskStatus}
+              onEditTask={(task) => setEditingTask(task)}
+              onDeleteTask={handleDeleteTask}
             />
+          )}
+
+          {section === "progress" && (
+            <>
+              <ProgressView
+                currentUserEmail={user.email}
+                currentUserName={user.name}
+                currentUserRole={user.role}
+                employees={employees}
+                teams={teams}
+                tasks={tasks}
+                onSubmitTask={handleSubmitTask}
+              />
+              {canManage && <TeamDailyGraphs teams={teams} dailyLogs={dailyLogs} />}
+            </>
           )}
 
           {section === "projects" && (
@@ -1106,10 +1243,13 @@ export default function DashboardClient({
               onStatusFilterChange={setStatusFilter}
               onToggleSort={toggleSort}
               onUpdateProject={handleUpdateProject}
-              onDeleteProject={(id) => {
-                const nextProjects = projects.filter((x) => x.id !== id);
-                setProjects(nextProjects);
-                persistPatch({ projects: nextProjects });
+              onDeleteProject={async (id) => {
+                const data = await apiRequest<{ projects: ProjectItem[] }>(
+                  `/api/projects/${encodeURIComponent(id)}`,
+                  "DELETE"
+                );
+                if (!data) return;
+                setProjects(data.projects);
                 notify("Initiative removed");
               }}
               onOpenNewProject={() => setShowNewProjectModal(true)}
@@ -1161,10 +1301,15 @@ export default function DashboardClient({
                             <button
                               type="button"
                               className="btn btn-danger btn-sm"
-                              onClick={() => {
-                                const nextAnnouncements = announcements.filter((a) => a.id !== item.id);
-                                setAnnouncements(nextAnnouncements);
-                                persistPatch({ announcements: nextAnnouncements });
+                              onClick={async () => {
+                                const data = await apiRequest<{
+                                  announcements: AnnouncementItem[];
+                                }>(
+                                  `/api/announcements/${encodeURIComponent(item.id)}`,
+                                  "DELETE"
+                                );
+                                if (!data) return;
+                                setAnnouncements(data.announcements);
                                 notify("Announcement removed");
                               }}
                             >
@@ -1190,82 +1335,71 @@ export default function DashboardClient({
               allowedDomain={allowedDomain}
               policy={policy}
               onRefresh={() => void refreshFromServer()}
-              onCreateTeam={(newTeam) => {
-                if (teams.some((t) => t.name.toLowerCase() === newTeam.name.toLowerCase())) {
-                  notify(`Team "${newTeam.name}" already exists`);
-                  return;
-                }
-                const nextTeams = [...teams, { id: `team-${Date.now()}`, ...newTeam }];
-                let nextEmployees = employees;
-                if (newTeam.leadId) {
-                  const ceoId =
-                    employees.find((e) => e.role === "admin" && e.reportsTo === null)?.id ?? null;
-                  nextEmployees = employees.map((e) =>
-                    e.id === newTeam.leadId && e.role === "employee"
-                      ? { ...e, role: "manager", department: newTeam.name, reportsTo: ceoId }
-                      : e
-                  );
-                  setEmployees(nextEmployees);
-                }
-                setTeams(nextTeams);
-                persistPatch({ teams: nextTeams, employees: nextEmployees });
+              onCreateTeam={async (newTeam) => {
+                const data = await apiRequest<{
+                  teams: TeamItem[];
+                  employees: EmployeeItem[];
+                }>("/api/teams", "POST", newTeam);
+                if (!data) return;
+                setTeams(data.teams);
+                setEmployees(data.employees);
                 notify(`Created ${newTeam.name} Team`);
               }}
-              onUpdateTeam={(teamId, patch) => {
-                const targetTeam = teams.find((t) => t.id === teamId);
-                const nextTeams = teams.map((t) => (t.id === teamId ? { ...t, ...patch } : t));
-                let nextEmployees = employees;
-                if (patch.leadId) {
-                  const ceoId =
-                    employees.find((e) => e.role === "admin" && e.reportsTo === null)?.id ?? null;
-                  nextEmployees = employees.map((e) =>
-                    e.id === patch.leadId && e.role === "employee"
-                      ? {
-                          ...e,
-                          role: "manager",
-                          department: targetTeam?.name ?? e.department,
-                          reportsTo: ceoId,
-                        }
-                      : e
-                  );
-                  setEmployees(nextEmployees);
-                }
-                setTeams(nextTeams);
-                persistPatch({ teams: nextTeams, employees: nextEmployees });
+              onUpdateTeam={async (teamId, patch) => {
+                const data = await apiRequest<{
+                  teams: TeamItem[];
+                  employees: EmployeeItem[];
+                }>(`/api/teams/${encodeURIComponent(teamId)}`, "PATCH", patch);
+                if (!data) return;
+                setTeams(data.teams);
+                setEmployees(data.employees);
                 notify("Team updated");
               }}
-              onDeleteTeam={(teamId, name) => {
-                const nextTeams = teams.filter((t) => t.id !== teamId);
-                setTeams(nextTeams);
-                persistPatch({ teams: nextTeams });
+              onDeleteTeam={async (teamId, name) => {
+                const data = await apiRequest<{ teams: TeamItem[] }>(
+                  `/api/teams/${encodeURIComponent(teamId)}`,
+                  "DELETE"
+                );
+                if (!data) return;
+                setTeams(data.teams);
                 notify(`Removed ${name} Team`);
               }}
               onConfirmEmployee={(empId, patch, message) =>
-                handleUpdateEmployee(empId, patch, message)
+                void handleUpdateEmployee(empId, patch, message)
               }
-              onRejectEmployee={(empId, name) => {
-                const nextEmployees = employees.filter((e) => e.id !== empId);
-                setEmployees(nextEmployees);
-                persistPatch({ employees: nextEmployees });
-                notify(`Removed registration for ${name}`);
+              onRejectEmployee={async (empId, name) => {
+                const data = await apiRequest<{
+                  employees: EmployeeItem[];
+                  teams: TeamItem[];
+                }>(`/api/employees/${encodeURIComponent(empId)}`, "DELETE");
+                if (!data) return;
+                setEmployees(data.employees);
+                setTeams(data.teams);
+                notify(`Removed account for ${name}`);
               }}
-              onResetUserTotp={(email, name) => {
-                setEnrolledTotpEmails((prev) =>
-                  prev.filter((e) => e !== email.toLowerCase())
+              onResetUserTotp={async (email, name) => {
+                const data = await apiRequest<{ enrolledTotpEmails: string[] }>(
+                  "/api/dashboard",
+                  "PATCH",
+                  { resetTotpEmail: email }
                 );
-                void fetch("/api/dashboard", {
-                  method: "PATCH",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({ resetTotpEmail: email }),
-                });
+                if (!data) return;
+                if (Array.isArray(data.enrolledTotpEmails)) {
+                  setEnrolledTotpEmails(data.enrolledTotpEmails);
+                }
                 notify(`Reset Google Authenticator 2FA for ${name}`);
               }}
               onOpenNewEmployee={() => setShowNewEmployeeModal(true)}
               onEditEmployee={(emp) => setEditingEmployee(emp)}
-              onTogglePolicy={(key, message) => {
+              onTogglePolicy={async (key, message) => {
                 const nextPolicy = { ...policy, [key]: !policy[key] };
-                setPolicy(nextPolicy);
-                persistPatch({ policy: nextPolicy });
+                const data = await apiRequest<DashboardSnapshot>(
+                  "/api/dashboard",
+                  "PATCH",
+                  { policy: nextPolicy }
+                );
+                if (!data) return;
+                setPolicy(data.policy);
                 notify(message);
               }}
             />
@@ -1273,21 +1407,93 @@ export default function DashboardClient({
         </main>
       </div>
 
+      {logUpdateModal && (
+        <LogUpdateModal
+          userRole={user.role}
+          tasks={user.role === "employee" && loggedInMember
+            ? tasks.filter((t) => t.assigneeId === loggedInMember.id)
+            : tasks}
+          initialTaskId={logUpdateModal.taskId}
+          initialRequestedStatus={logUpdateModal.requestedStatus}
+          onClose={() => setLogUpdateModal(null)}
+          onSubmit={async (payload) => {
+            const data = await apiRequest<{
+              dailyLogs: DailyTaskLog[];
+              tasks?: TaskItem[];
+            }>("/api/daily-logs", "POST", payload);
+            if (!data) return;
+            setDailyLogs(data.dailyLogs);
+            if (Array.isArray(data.tasks)) setTasks(data.tasks);
+            setLogUpdateModal(null);
+            notify(
+              payload.requestedStatus
+                ? `Submitted update & requested status "${payload.requestedStatus}" for approval`
+                : `Posted daily update: "${payload.title}"`
+            );
+          }}
+        />
+      )}
+
+      {showSprintModal && (
+        <SprintModal
+          sprint={editingSprint}
+          onClose={() => {
+            setShowSprintModal(false);
+            setEditingSprint(null);
+          }}
+          onSave={async (payload) => {
+            if (editingSprint) {
+              const data = await apiRequest<{ sprints: SprintItem[] }>(
+                `/api/sprints/${encodeURIComponent(editingSprint.id)}`,
+                "PATCH",
+                payload
+              );
+              if (!data) return;
+              setSprints(data.sprints);
+              notify(`Updated "${payload.name}"`);
+            } else {
+              const data = await apiRequest<{ sprints: SprintItem[] }>(
+                "/api/sprints",
+                "POST",
+                payload
+              );
+              if (!data) return;
+              setSprints(data.sprints);
+              notify(`Created "${payload.name}"`);
+            }
+            setShowSprintModal(false);
+            setEditingSprint(null);
+          }}
+        />
+      )}
+
       {taskModalAssigneeId !== null && (
         <AssignTaskModal
           userRole={user.role}
-          userName={user.name}
+          userName={loggedInMember?.name ?? user.name}
+          currentEmployeeId={loggedInMember?.id ?? null}
+          initialType={taskModalType}
+          initialSprintId={taskModalSprintId}
+          initialParentFeatureId={taskModalParentFeatureId}
           initialTeam={taskModalTeam}
           initialAssigneeId={taskModalAssigneeId}
           visibleTeams={visibleTaskTeams}
           assignableEmployees={assignableEmployees}
+          managers={managers}
+          sprints={sprints}
+          features={features}
           onClose={() => setTaskModalAssigneeId(null)}
-          onAssign={(newTask, assigneeName) => {
-            const nextTasks = [newTask, ...tasks];
-            setTasks(nextTasks);
-            persistPatch({ tasks: nextTasks });
+          onAssign={async (newTask, assigneeName) => {
+            const data = await apiRequest<{ tasks: TaskItem[] }>(
+              "/api/tasks",
+              "POST",
+              newTask
+            );
+            if (!data) return;
+            setTasks(data.tasks);
             setTaskModalAssigneeId(null);
-            notify(`Assigned "${newTask.title}" to ${assigneeName}`);
+            const kindLabel = getTaskType(newTask) === "feature" ? "Feature" : "User Story";
+            notify(`Created ${kindLabel} "${newTask.title}" for ${assigneeName}`);
           }}
         />
       )}
@@ -1296,13 +1502,22 @@ export default function DashboardClient({
         <EditTaskModal
           task={editingTask}
           visibleTeams={visibleTaskTeams}
-          assignableEmployees={assignableEmployees}
+          assignableEmployees={
+            getTaskType(editingTask) === "feature" ? managers : assignableEmployees
+          }
           employeeById={employeeById}
+          sprints={sprints}
+          features={features}
+          isAdmin={isAdmin}
           onClose={() => setEditingTask(null)}
-          onSave={(updated) => {
-            const nextTasks = tasks.map((t) => (t.id === updated.id ? updated : t));
-            setTasks(nextTasks);
-            persistPatch({ tasks: nextTasks });
+          onSave={async (updated) => {
+            const data = await apiRequest<{ tasks: TaskItem[] }>(
+              `/api/tasks/${encodeURIComponent(updated.id)}`,
+              "PATCH",
+              updated
+            );
+            if (!data) return;
+            setTasks(data.tasks);
             setEditingTask(null);
             notify(`Updated "${updated.title}"`);
           }}
@@ -1314,10 +1529,14 @@ export default function DashboardClient({
           userName={user.name}
           teams={teams}
           onClose={() => setShowNewProjectModal(false)}
-          onCreate={(item) => {
-            const nextProjects = [item, ...projects];
-            setProjects(nextProjects);
-            persistPatch({ projects: nextProjects });
+          onCreate={async (item) => {
+            const data = await apiRequest<{ projects: ProjectItem[] }>(
+              "/api/projects",
+              "POST",
+              item
+            );
+            if (!data) return;
+            setProjects(data.projects);
             setShowNewProjectModal(false);
             notify(`Added "${item.name}"`);
           }}
@@ -1327,10 +1546,14 @@ export default function DashboardClient({
       {showNewAnnouncementModal && (
         <NewAnnouncementModal
           onClose={() => setShowNewAnnouncementModal(false)}
-          onPublish={(item) => {
-            const nextAnnouncements = [item, ...announcements];
-            setAnnouncements(nextAnnouncements);
-            persistPatch({ announcements: nextAnnouncements });
+          onPublish={async (item) => {
+            const data = await apiRequest<{ announcements: AnnouncementItem[] }>(
+              "/api/announcements",
+              "POST",
+              item
+            );
+            if (!data) return;
+            setAnnouncements(data.announcements);
             setShowNewAnnouncementModal(false);
             notify("Announcement posted");
           }}
@@ -1374,7 +1597,7 @@ export default function DashboardClient({
           teams={teams}
           onClose={() => setShowAssignOrgModal(false)}
           onAssign={(empId, patch) => {
-            handleUpdateEmployee(
+            void handleUpdateEmployee(
               empId,
               patch,
               "Assigned member in Organizational Chart"

@@ -2,6 +2,7 @@ import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { getTotpSecret, setTotpSecret } from "@/lib/db";
+import { isDemoModeEnabled } from "@/lib/server-auth";
 import {
   getTotpSigningKey,
   signCookieValue,
@@ -30,12 +31,15 @@ export async function POST(req: Request) {
 
   const key = getTotpSigningKey();
 
-  if (body.skipDemo && process.env.ENABLE_DEMO_LOGIN === "true") {
+  const isProd = process.env.NODE_ENV === "production";
+
+  if (body.skipDemo && isDemoModeEnabled()) {
     const signed2fa = await signCookieValue({ email, mode: "demo", ts: Date.now() }, key);
     const res = NextResponse.json({ verified: true, mode: "demo" });
     res.cookies.set("zb_2fa_ok", signed2fa, {
       httpOnly: true,
       sameSite: "lax",
+      secure: isProd,
       path: "/",
       maxAge: 60 * 60 * 12,
     });
@@ -86,12 +90,14 @@ export async function POST(req: Request) {
   res.cookies.set("zb_totp_enrolled", signedEnrolled, {
     httpOnly: true,
     sameSite: "lax",
+    secure: isProd,
     path: "/",
     maxAge: 60 * 60 * 24 * 90,
   });
   res.cookies.set("zb_2fa_ok", signed2fa, {
     httpOnly: true,
     sameSite: "lax",
+    secure: isProd,
     path: "/",
     maxAge: 60 * 60 * 12,
   });

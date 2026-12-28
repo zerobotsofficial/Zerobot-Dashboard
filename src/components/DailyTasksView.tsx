@@ -2,7 +2,12 @@
 
 import { useMemo, useState } from "react";
 import TeamDailyGraphs from "@/components/TeamDailyGraphs";
-import type { DailyTaskLog, EmployeeItem, TeamItem } from "@/lib/dashboard-data";
+import {
+  isInReportingSubtree,
+  type DailyTaskLog,
+  type EmployeeItem,
+  type TeamItem,
+} from "@/lib/dashboard-data";
 import type { EmployeeRole } from "@/types/next-auth";
 
 interface DailyTasksViewProps {
@@ -49,17 +54,12 @@ export default function DailyTasksView({
   const [editTitle, setEditTitle] = useState("");
   const [editUpdate, setEditUpdate] = useState("");
 
-  // Upper hierarchy check: direct manager/executive, any executive (for managers/employees), or admin. Never self-approve.
+  // Upper hierarchy check: reporting subtree manager or admin. Never self-approve.
   const canApproveLog = (log: DailyTaskLog): boolean => {
     if (loggedInMember && log.employeeId === loggedInMember.id) return false;
     if (currentUserRole === "admin") return true;
-    const submitter = employeeById.get(log.employeeId);
-    if (!submitter) return false;
-    if (currentUserRole === "executive") {
-      return submitter.role === "manager" || submitter.role === "employee" || submitter.reportsTo === loggedInMember?.id;
-    }
     if (currentUserRole === "manager" && loggedInMember) {
-      return submitter.reportsTo === loggedInMember.id;
+      return isInReportingSubtree(loggedInMember.id, log.employeeId, employees);
     }
     return false;
   };

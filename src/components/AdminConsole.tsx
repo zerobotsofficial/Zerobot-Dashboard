@@ -360,14 +360,13 @@ export default function AdminConsole({
                           >
                             <option value="employee">Employee Dashboard</option>
                             <option value="manager">Manager Dashboard</option>
-                            <option value="executive">Executive Dashboard</option>
                           </select>
                           <input
                             type="text"
                             className="compact-select"
                             style={{ minWidth: "150px" }}
                             value={chosenRoleLabel}
-                            placeholder="Type role (e.g. CEO, Lead)"
+                            placeholder="Type role (e.g. Manager, Lead)"
                             aria-label={`Account role for ${emp.name}`}
                             onChange={(e) =>
                               setDraftRole((prev) => ({
@@ -464,7 +463,7 @@ export default function AdminConsole({
                 <th>Employee</th>
                 <th>Dashboard &amp; Role</th>
                 <th>Team</th>
-                <th>Reports To (Zerobots / Executive / Manager)</th>
+                <th>Reports To (Admin / Manager)</th>
                 <th>Status &amp; 2FA</th>
                 <th>Actions</th>
               </tr>
@@ -514,17 +513,15 @@ export default function AdminConsole({
                             onChange={(e) => {
                               const nextRole = e.target.value as EmployeeItem["role"];
                               const currentLabel = formatEmployeeRoleLabel(emp).trim();
-                              const isGenericLabel = ["", "Employee", "Manager", "Executive", "Admin"].includes(
+                              const isGenericLabel = ["", "Employee", "Manager", "Admin"].includes(
                                 currentLabel
                               );
                               const nextLabel =
-                                nextRole === "executive"
-                                  ? "Executive"
-                                  : nextRole === "manager"
-                                    ? "Manager"
-                                    : nextRole === "admin"
-                                      ? "Admin"
-                                      : "Employee";
+                                nextRole === "manager"
+                                  ? "Manager"
+                                  : nextRole === "admin"
+                                    ? "Admin"
+                                    : "Employee";
                               onConfirmEmployee(
                                 emp.id,
                                 {
@@ -532,20 +529,17 @@ export default function AdminConsole({
                                   ...(isGenericLabel ? { roleLabel: nextLabel } : {}),
                                 },
                                 `Updated ${emp.name} to ${
-                                  nextRole === "executive"
-                                    ? "Executive Dashboard"
-                                    : nextRole === "manager"
-                                      ? "Manager Dashboard"
-                                      : nextRole === "admin"
-                                        ? "Admin"
-                                        : "Employee Dashboard"
+                                  nextRole === "manager"
+                                    ? "Manager Dashboard"
+                                    : nextRole === "admin"
+                                      ? "Admin"
+                                      : "Employee Dashboard"
                                 }`
                               );
                             }}
                           >
                             <option value="employee">Employee Dashboard</option>
                             <option value="manager">Manager Dashboard</option>
-                            <option value="executive">Executive Dashboard</option>
                             <option value="admin">Admin</option>
                           </select>
                         </div>

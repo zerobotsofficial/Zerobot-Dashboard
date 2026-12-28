@@ -10,36 +10,35 @@ export default function ReportsToOptions({
   const candidates = employees.filter(
     (emp) => emp.id !== excludeEmployeeId && emp.verificationStatus !== "suspended"
   );
-  const zerobotsAdmins = candidates.filter((emp) => emp.role === "admin");
-  const executives = candidates.filter((emp) => emp.role === "executive");
-  const managersAndEmployees = candidates.filter(
-    (emp) => emp.role === "manager" || emp.role === "employee"
-  );
+  const admins = candidates.filter((emp) => emp.role === "admin");
+  const managers = candidates.filter((emp) => emp.role === "manager");
+  const members = candidates.filter((emp) => emp.role === "employee");
 
   return (
     <>
       <option value="">Top Level (No Manager)</option>
-      {zerobotsAdmins.length > 0 && (
-        <optgroup label="Zerobots">
-          {zerobotsAdmins.map((emp) => (
+      {admins.length > 0 && (
+        <optgroup label="Admins">
+          {admins.map((emp) => (
             <option key={emp.id} value={emp.id}>
               {emp.name} (Admin)
             </option>
           ))}
         </optgroup>
       )}
-      {executives.length > 0 && (
-        <optgroup label="Executives">
-          {executives.map((emp) => (
+      {managers.length > 0 && (
+        <optgroup label="Managers">
+          {managers.map((emp) => (
             <option key={emp.id} value={emp.id}>
-              {emp.name} ({formatEmployeeRoleLabel(emp)})
+              {emp.name} ({formatEmployeeRoleLabel(emp)}
+              {emp.department && emp.department !== "Unassigned" ? ` • ${emp.department}` : ""})
             </option>
           ))}
         </optgroup>
       )}
-      {managersAndEmployees.length > 0 && (
-        <optgroup label="Managers & Employees">
-          {managersAndEmployees.map((emp) => (
+      {members.length > 0 && (
+        <optgroup label="Employees">
+          {members.map((emp) => (
             <option key={emp.id} value={emp.id}>
               {emp.name} ({formatEmployeeRoleLabel(emp)}
               {emp.department && emp.department !== "Unassigned" ? ` • ${emp.department}` : ""})

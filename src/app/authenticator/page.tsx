@@ -2,8 +2,8 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { auth, signOut } from "@/auth";
 import AuthenticatorClient from "@/components/AuthenticatorClient";
-import { isPermanentAdminEmail } from "@/lib/dashboard-data";
 import { getDashboardSnapshot } from "@/lib/db";
+import { isConfiguredAdminEmail, isDemoModeEnabled } from "@/lib/server-auth";
 import { getTotpSigningKey, verifyCookieValue } from "@/lib/totp";
 
 export const dynamic = "force-dynamic";
@@ -15,9 +15,9 @@ export default async function AuthenticatorPage() {
   }
 
   const email = session.user.email.toLowerCase();
-  const permanentAdmin = isPermanentAdminEmail(email);
+  const adminUser = isConfiguredAdminEmail(email);
 
-  if (!permanentAdmin) {
+  if (!adminUser) {
     const snapshot = await getDashboardSnapshot();
     const currentEmployee = snapshot.employees.find(
       (e) => e.email.toLowerCase() === email
@@ -26,7 +26,7 @@ export default async function AuthenticatorPage() {
       redirect("/login?error=suspended");
     }
     if (!currentEmployee || currentEmployee.verificationStatus !== "verified") {
-      redirect("/login?error=pending_approval");
+      redirect("/login?error=not_provisioned");
     }
   }
   const cookieStore = await cookies();
@@ -49,7 +49,7 @@ export default async function AuthenticatorPage() {
   return (
     <AuthenticatorClient
       email={email}
-      demoMode={process.env.ENABLE_DEMO_LOGIN === "true"}
+      demoMode={isDemoModeEnabled()}
       onSignOut={handleSignOut}
     />
   );

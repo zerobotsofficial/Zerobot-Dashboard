@@ -1,35 +1,37 @@
 import { NextResponse } from "next/server";
-import { auth } from "@/auth";
-import { isPermanentAdminEmail, type EmployeeItem } from "@/lib/dashboard-data";
+import {
+  isPermanentAdminEmail,
+  normalizeEmployeeRole,
+  type EmployeeItem,
+} from "@/lib/dashboard-data";
 import {
   createUserAccount,
   deleteTotpSecret,
-  getDashboardSnapshot,
   getUserAccount,
   listEnrolledTotpEmails,
+  mutateDashboardSnapshot,
   resetDashboardSnapshot,
-  updateDashboardSnapshot,
   updateUserAccountIdentity,
-  type DashboardSnapshot,
 } from "@/lib/db";
 import { hashPassword } from "@/lib/password";
+import { getAuthorizedContext, requireAdmin } from "@/lib/server-auth";
 
 export const runtime = "nodejs";
 
 export async function GET() {
-  const session = await auth();
-  if (!session?.user?.email) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
-  return NextResponse.json(await getDashboardSnapshot());
+  const { ctx, error } = await getAuthorizedContext();
+  if (error) return error;
+
+  const enrolledTotpEmails = ctx.isAdmin ? await listEnrolledTotpEmails() : [];
+  return NextResponse.json({
+    ...ctx.snapshot,
+    enrolledTotpEmails,
+  });
 }
 
 export async function POST(req: Request) {
-  const session = await auth();
-  const actorEmail = session?.user?.email?.toLowerCase() ?? "";
-  if (!actorEmail || (session?.user?.role !== "admin" && !isPermanentAdminEmail(actorEmail))) {
-    return NextResponse.json({ error: "Admin access required" }, { status: 403 });
-  }
+  const { ctx, error } = await requireAdmin();
+  if (error) return error;
 
   const body = (await req.json().catch(() => ({}))) as {
     employee?: EmployeeItem;
@@ -39,20 +41,22 @@ export async function POST(req: Request) {
   const password = String(body.password ?? "");
 
   if (!emp || !emp.email || !emp.name) {
-    return NextResponse.json({ error: "Employee name and email are required." }, { status: 400 });
-  }
-  if (password.length < 8) {
     return NextResponse.json(
-      { error: "Login password must be at least 8 characters." },
+      { error: "Employee name and email are required." },
+      { status: 400 }
+    );
+  }
+  if (password && password.length < 8) {
+    return NextResponse.json(
+      { error: "Login password must be at least 8 characters if provided." },
       { status: 400 }
     );
   }
 
   const normalizedEmail = emp.email.trim().toLowerCase();
-  const snapshot = await getDashboardSnapshot();
   if (
     (await getUserAccount(normalizedEmail)) ||
-    snapshot.employees.some((e) => e.email.toLowerCase() === normalizedEmail)
+    ctx.snapshot.employees.some((e) => e.email.toLowerCase() === normalizedEmail)
   ) {
     return NextResponse.json(
       { error: "An account with this email already exists." },
@@ -60,59 +64,110 @@ export async function POST(req: Request) {
     );
   }
 
-  await createUserAccount({
-    email: normalizedEmail,
-    name: emp.name.trim(),
-    passwordHash: hashPassword(password),
-    createdAt: new Date().toISOString(),
+  if (password) {
+    await createUserAccount({
+      email: normalizedEmail,
+      name: emp.name.trim(),
+      passwordHash: hashPassword(password),
+      createdAt: new Date().toISOString(),
+    });
+  }
+
+  const { snapshot: updated } = await mutateDashboardSnapshot((current) => {
+    const maxCodeNum = current.employees.reduce((max, item) => {
+      const match = item.employeeCode.match(/^ZB-(\d+)$/i);
+      const num = match ? Number(match[1]) : 0;
+      return Number.isFinite(num) && num > max ? num : max;
+    }, 0);
+    const requestedCode = String(emp.employeeCode ?? "").trim();
+    const employeeCode =
+      requestedCode || `ZB-${String(maxCodeNum + 1).padStart(3, "0")}`;
+
+    const role = isPermanentAdminEmail(normalizedEmail)
+      ? "admin"
+      : normalizeEmployeeRole(emp.role);
+
+    const newEmployee: EmployeeItem = {
+      ...emp,
+      id: emp.id || `e-${Date.now()}`,
+      employeeCode,
+      name: emp.name.trim(),
+      email: normalizedEmail,
+      role,
+      verificationStatus:
+        emp.verificationStatus === "suspended" ? "suspended" : "verified",
+      twoFactorEnforced: emp.twoFactorEnforced !== false,
+      joinedDate: emp.joinedDate || new Date().toISOString().slice(0, 10),
+    };
+
+    return {
+      patch: { employees: [...current.employees, newEmployee] },
+      result: newEmployee,
+    };
   });
 
-  const updated = await updateDashboardSnapshot({
-    employees: [...snapshot.employees, { ...emp, email: normalizedEmail }],
-  });
   return NextResponse.json(updated);
 }
 
 export async function PATCH(req: Request) {
-  const session = await auth();
-  if (!session?.user?.email) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const { error } = await requireAdmin();
+  if (error) return error;
 
-  const body = (await req.json().catch(() => ({}))) as Partial<DashboardSnapshot> & {
+  const body = (await req.json().catch(() => ({}))) as {
     reset?: boolean;
     resetTotpEmail?: string;
+    policy?: {
+      enforceMfa?: boolean;
+      autoProvisionDomain?: boolean;
+      auditLogs?: boolean;
+    };
   };
 
-  if (body.reset && session.user.role === "admin") {
+  if (body.reset) {
     return NextResponse.json(await resetDashboardSnapshot());
   }
 
-  if (body.resetTotpEmail && session.user.role === "admin") {
-    await deleteTotpSecret(body.resetTotpEmail);
-    return NextResponse.json({ resetTotpEmail: body.resetTotpEmail });
+  if (body.resetTotpEmail) {
+    const targetEmail = String(body.resetTotpEmail).trim().toLowerCase();
+    await deleteTotpSecret(targetEmail);
+    return NextResponse.json({
+      resetTotpEmail: targetEmail,
+      enrolledTotpEmails: await listEnrolledTotpEmails(),
+    });
   }
 
-  const updated = await updateDashboardSnapshot({
-    projects: body.projects,
-    announcements: body.announcements,
-    employees: body.employees,
-    tasks: body.tasks,
-    teams: body.teams,
-    dailyLogs: body.dailyLogs,
-    policy: body.policy,
-    acksByEmail: body.acksByEmail,
-  });
+  if (body.policy) {
+    const { snapshot: updated } = await mutateDashboardSnapshot((current) => ({
+      patch: {
+        policy: {
+          enforceMfa:
+            typeof body.policy?.enforceMfa === "boolean"
+              ? body.policy.enforceMfa
+              : current.policy.enforceMfa,
+          autoProvisionDomain:
+            typeof body.policy?.autoProvisionDomain === "boolean"
+              ? body.policy.autoProvisionDomain
+              : current.policy.autoProvisionDomain,
+          auditLogs:
+            typeof body.policy?.auditLogs === "boolean"
+              ? body.policy.auditLogs
+              : current.policy.auditLogs,
+        },
+      },
+      result: null,
+    }));
+    return NextResponse.json(updated);
+  }
 
-  return NextResponse.json(updated);
+  return NextResponse.json(
+    { error: "Use resource endpoints for tasks, teams, projects, announcements, or employees." },
+    { status: 400 }
+  );
 }
 
 export async function PUT(req: Request) {
-  const session = await auth();
-  const actorEmail = session?.user?.email?.toLowerCase() ?? "";
-  if (!actorEmail || (session?.user?.role !== "admin" && !isPermanentAdminEmail(actorEmail))) {
-    return NextResponse.json({ error: "Admin access required" }, { status: 403 });
-  }
+  const { ctx, error } = await requireAdmin();
+  if (error) return error;
 
   const body = (await req.json().catch(() => ({}))) as {
     employeeId?: string;
@@ -134,8 +189,7 @@ export async function PUT(req: Request) {
     );
   }
 
-  const snapshot = await getDashboardSnapshot();
-  const existing = snapshot.employees.find((e) => e.id === employeeId);
+  const existing = ctx.snapshot.employees.find((e) => e.id === employeeId);
   if (!existing) {
     return NextResponse.json({ error: "Employee not found." }, { status: 404 });
   }
@@ -155,7 +209,7 @@ export async function PUT(req: Request) {
     );
   }
 
-  const duplicateCode = snapshot.employees.some(
+  const duplicateCode = ctx.snapshot.employees.some(
     (e) => e.id !== employeeId && e.employeeCode.trim().toLowerCase() === nextCode.toLowerCase()
   );
   if (duplicateCode) {
@@ -166,7 +220,7 @@ export async function PUT(req: Request) {
   }
 
   if (nextEmail !== oldEmail) {
-    const duplicateEmpEmail = snapshot.employees.some(
+    const duplicateEmpEmail = ctx.snapshot.employees.some(
       (e) => e.id !== employeeId && e.email.trim().toLowerCase() === nextEmail
     );
     const duplicateAccount = await getUserAccount(nextEmail);
@@ -185,35 +239,45 @@ export async function PUT(req: Request) {
     newPasswordHash: newPassword ? hashPassword(newPassword) : undefined,
   });
 
-  const nextAcksByEmail = { ...(snapshot.acksByEmail ?? {}) };
-  if (nextEmail !== oldEmail && nextAcksByEmail[oldEmail]) {
-    nextAcksByEmail[nextEmail] = nextAcksByEmail[oldEmail];
-    delete nextAcksByEmail[oldEmail];
-  }
+  const { snapshot: updated } = await mutateDashboardSnapshot((current) => {
+    const nextAcksByEmail = { ...(current.acksByEmail ?? {}) };
+    if (nextEmail !== oldEmail && nextAcksByEmail[oldEmail]) {
+      nextAcksByEmail[nextEmail] = nextAcksByEmail[oldEmail];
+      delete nextAcksByEmail[oldEmail];
+    }
 
-  const nextEmployees = snapshot.employees.map((e) =>
-    e.id === employeeId
-      ? {
-          ...e,
-          ...patch,
-          name: nextName,
-          employeeCode: nextCode,
-          email: nextEmail,
-          role: permanentAdmin ? ("admin" as const) : (patch.role ?? e.role),
-          verificationStatus: permanentAdmin
-            ? ("verified" as const)
-            : (patch.verificationStatus ?? e.verificationStatus),
-          reportsTo: permanentAdmin ? null : (patch.reportsTo !== undefined ? patch.reportsTo : e.reportsTo),
-          department: permanentAdmin ? "Unassigned" : (patch.department ?? e.department),
-        }
-      : e
-  );
+    const nextEmployees = current.employees.map((e) =>
+      e.id === employeeId
+        ? {
+            ...e,
+            ...patch,
+            name: nextName,
+            employeeCode: nextCode,
+            email: nextEmail,
+            role: permanentAdmin
+              ? ("admin" as const)
+              : normalizeEmployeeRole(patch.role ?? e.role),
+            verificationStatus: permanentAdmin
+              ? ("verified" as const)
+              : (patch.verificationStatus ?? e.verificationStatus),
+            reportsTo: permanentAdmin
+              ? null
+              : patch.reportsTo !== undefined
+                ? patch.reportsTo
+                : e.reportsTo,
+            department: permanentAdmin
+              ? "Unassigned"
+              : (patch.department ?? e.department),
+          }
+        : e
+    );
 
-  const updated = await updateDashboardSnapshot({
-    employees: nextEmployees,
-    acksByEmail: nextAcksByEmail,
+    return {
+      patch: { employees: nextEmployees, acksByEmail: nextAcksByEmail },
+      result: null,
+    };
   });
-  const enrolledTotpEmails = await listEnrolledTotpEmails();
 
+  const enrolledTotpEmails = await listEnrolledTotpEmails();
   return NextResponse.json({ snapshot: updated, enrolledTotpEmails });
 }

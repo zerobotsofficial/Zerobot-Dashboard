@@ -7,7 +7,8 @@ import {
   getTotpSecret,
   listEnrolledTotpEmails,
 } from "@/lib/db";
-import { isPermanentAdminEmail } from "@/lib/dashboard-data";
+import { normalizeEmployeeRole } from "@/lib/dashboard-data";
+import { isConfiguredAdminEmail } from "@/lib/server-auth";
 import { getTotpSigningKey, verifyCookieValue } from "@/lib/totp";
 
 export const dynamic = "force-dynamic";
@@ -38,18 +39,18 @@ export default async function HomePage() {
   );
 
   const snapshot = await getDashboardSnapshot();
-  const enrolledEmails = await listEnrolledTotpEmails();
-  const permanentAdmin = isPermanentAdminEmail(email);
+  const adminUser = isConfiguredAdminEmail(email);
+  const enrolledEmails = adminUser ? await listEnrolledTotpEmails() : [];
   const currentEmployee = snapshot.employees.find(
     (e) => e.email.toLowerCase() === email
   );
 
-  if (!permanentAdmin) {
+  if (!adminUser) {
     if (currentEmployee?.verificationStatus === "suspended") {
       redirect("/login?error=suspended");
     }
     if (!currentEmployee || currentEmployee.verificationStatus !== "verified") {
-      redirect("/login?error=pending_approval");
+      redirect("/login?error=not_provisioned");
     }
   }
 
@@ -65,9 +66,9 @@ export default async function HomePage() {
       user={{
         name: currentEmployee?.name ?? session.user.name ?? "Employee",
         email: session.user.email ?? "",
-        role: permanentAdmin
+        role: adminUser
           ? "admin"
-          : currentEmployee?.role ?? session.user.role ?? "employee",
+          : normalizeEmployeeRole(currentEmployee?.role ?? session.user.role),
         department:
           currentEmployee?.department ?? session.user.department ?? "Unassigned",
         totpEnrolled,

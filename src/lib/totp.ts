@@ -122,7 +122,21 @@ async function hmacSha256(message: string, signingKey: string): Promise<string> 
 }
 
 export function getTotpSigningKey(): string {
-  return process.env.AUTH_SECRET || "zerobots-dev-totp-signing-key";
+  const secret = process.env.AUTH_SECRET;
+  if (secret) return secret;
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("AUTH_SECRET environment variable must be set in production.");
+  }
+  return "zerobots-dev-totp-signing-key";
+}
+
+function constantTimeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
 }
 
 export async function signCookieValue(payload: object, signingKey: string): Promise<string> {
@@ -140,7 +154,7 @@ export async function verifyCookieValue<T = Record<string, unknown>>(
   if (parts.length !== 2) return null;
   const [encodedPayload, signature] = parts;
   const expected = await hmacSha256(encodedPayload, signingKey);
-  if (signature !== expected) return null;
+  if (!constantTimeEqual(signature, expected)) return null;
   try {
     const json = new TextDecoder().decode(fromBase64Url(encodedPayload));
     return JSON.parse(json) as T;

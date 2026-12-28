@@ -1,22 +1,19 @@
 import { NextResponse } from "next/server";
-import { auth } from "@/auth";
 import {
-  getDashboardSnapshot,
   getUserAccount,
-  updateDashboardSnapshot,
+  mutateDashboardSnapshot,
   updateUserAccountIdentity,
 } from "@/lib/db";
 import { hashPassword } from "@/lib/password";
+import { getAuthorizedContext } from "@/lib/server-auth";
 
 export const runtime = "nodejs";
 
 export async function PATCH(req: Request) {
-  const session = await auth();
-  const email = session?.user?.email?.trim().toLowerCase();
-  if (!email) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const { ctx, error } = await getAuthorizedContext();
+  if (error) return error;
 
+  const email = ctx.email;
   const body = (await req.json().catch(() => ({}))) as {
     name?: string;
     phone?: string;
@@ -51,7 +48,7 @@ export async function PATCH(req: Request) {
   }
 
   const account = await getUserAccount(email);
-  if (account) {
+  if (account || newPassword) {
     await updateUserAccountIdentity({
       oldEmail: email,
       newEmail: email,
@@ -60,21 +57,22 @@ export async function PATCH(req: Request) {
     });
   }
 
-  const snapshot = await getDashboardSnapshot();
-  const nextEmployees = snapshot.employees.map((emp) =>
-    emp.email.trim().toLowerCase() === email
-      ? {
-          ...emp,
-          name,
-          phone,
-          location,
-          gender,
-          ...(photoUrl !== undefined ? { photoUrl } : {}),
-        }
-      : emp
-  );
+  const { snapshot: updated } = await mutateDashboardSnapshot((current) => {
+    const nextEmployees = current.employees.map((emp) =>
+      emp.email.trim().toLowerCase() === email
+        ? {
+            ...emp,
+            name,
+            phone,
+            location,
+            gender,
+            ...(photoUrl !== undefined ? { photoUrl } : {}),
+          }
+        : emp
+    );
+    return { patch: { employees: nextEmployees }, result: null };
+  });
 
-  const updated = await updateDashboardSnapshot({ employees: nextEmployees });
   const updatedEmployee =
     updated.employees.find((emp) => emp.email.trim().toLowerCase() === email) ?? null;
 

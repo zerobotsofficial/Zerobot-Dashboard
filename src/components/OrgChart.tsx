@@ -4,6 +4,7 @@ import { useState, type ReactNode } from "react";
 import IsometricOrgChart from "@/components/IsometricOrgChart";
 import {
   formatEmployeeRoleLabel,
+  isInReportingSubtree,
   type DepartmentName,
   type EmployeeItem,
   type TaskItem,
@@ -134,14 +135,11 @@ export default function OrgChart({
 
   const canAssignTo = (target: EmployeeItem): boolean => {
     if (target.role === "admin") return false;
-    if (currentUserRole === "admin" || currentUserRole === "executive") {
+    if (currentUserRole === "admin") {
       return true;
     }
-    if (currentUserRole === "manager") {
-      if (loggedInMember && loggedInMember.role === "manager") {
-        return target.reportsTo === loggedInMember.id;
-      }
-      return target.role === "employee";
+    if (currentUserRole === "manager" && loggedInMember) {
+      return isInReportingSubtree(loggedInMember.id, target.id, employees);
     }
     return false;
   };
@@ -169,7 +167,7 @@ export default function OrgChart({
         <div
           className="classic-pill-card"
           onClick={() => {
-            if (emp.role === "manager" || emp.role === "executive") {
+            if (emp.role === "manager") {
               onSelectLead(selectedLeadId === emp.id ? "all" : emp.id);
             } else {
               onInspectEmployee(emp);
@@ -232,10 +230,7 @@ export default function OrgChart({
 
     const children = getDirectChildren(node.id).filter((c) => !nextVisited.has(c.id));
     const branchChildren = children.filter(
-      (c) =>
-        c.role === "executive" ||
-        c.role === "manager" ||
-        getDirectChildren(c.id).length > 0
+      (c) => c.role === "manager" || getDirectChildren(c.id).length > 0
     );
     const leafEmployees = children.filter(
       (c) => c.role === "employee" && getDirectChildren(c.id).length === 0
@@ -349,7 +344,7 @@ export default function OrgChart({
           <div className="org-diagram">
             {rootNodes.length === 0 ? (
               <div className="org-empty" style={{ marginTop: "12px", textAlign: "center" }}>
-                No organization members in the chart yet. Assign Executives, Managers, or Employees via
+                No organization members in the chart yet. Assign Managers or Employees via
                 &ldquo;+ Assign People to Org&rdquo; or Admin Console.
               </div>
             ) : (

@@ -6,6 +6,7 @@ import ReportsToOptions from "@/components/ReportsToOptions";
 import {
   formatEmployeeRoleLabel,
   formatShortDate,
+  getTaskType,
   inferSystemRoleFromLabel,
   isPermanentAdminEmail,
   parseTaskDate,
@@ -13,9 +14,11 @@ import {
   type DepartmentName,
   type EmployeeItem,
   type ProjectItem,
+  type SprintItem,
   type TaskItem,
   type TeamItem,
   type VerificationStatus,
+  type WorkItemType,
 } from "@/lib/dashboard-data";
 
 import type { EmployeeRole } from "@/types/next-auth";
@@ -66,10 +69,17 @@ async function resizeProfilePhoto(file: File): Promise<string> {
 interface AssignTaskModalProps {
   userRole: EmployeeRole;
   userName: string;
+  currentEmployeeId?: string | null;
+  initialType?: WorkItemType;
+  initialSprintId?: string | null;
+  initialParentFeatureId?: string | null;
   initialTeam: DepartmentName;
   initialAssigneeId: string;
   visibleTeams: TeamItem[];
   assignableEmployees: EmployeeItem[];
+  managers: EmployeeItem[];
+  sprints: SprintItem[];
+  features: TaskItem[];
   onClose: () => void;
   onAssign: (task: TaskItem, assigneeName: string) => void;
 }
@@ -77,51 +87,81 @@ interface AssignTaskModalProps {
 export function AssignTaskModal({
   userRole,
   userName,
+  currentEmployeeId,
+  initialType = "story",
+  initialSprintId = null,
+  initialParentFeatureId = null,
   initialTeam,
   initialAssigneeId,
   visibleTeams,
   assignableEmployees,
+  managers,
+  sprints,
+  features,
   onClose,
   onAssign,
 }: AssignTaskModalProps) {
+  const isAdmin = userRole === "admin";
+  const isEmployee = userRole === "employee";
+  const [workType, setWorkType] = useState<WorkItemType>(
+    isAdmin ? initialType : "story"
+  );
+  const [selectedSprintId, setSelectedSprintId] = useState<string>(initialSprintId ?? "");
+  const [selectedParentId, setSelectedParentId] = useState<string>(
+    initialParentFeatureId ?? ""
+  );
   const [selectedTeam, setSelectedTeam] = useState<DepartmentName>(initialTeam);
-  const teamFilteredAssignees = assignableEmployees.filter((e) => e.department === selectedTeam);
-  const optionsList = teamFilteredAssignees.length > 0 ? teamFilteredAssignees : assignableEmployees;
-  const [selectedAssigneeId, setSelectedAssigneeId] = useState<string>(initialAssigneeId);
+
+  const baseCandidates = workType === "feature" ? managers : assignableEmployees;
+  const teamFiltered = baseCandidates.filter((e) => e.department === selectedTeam);
+  const optionsList = teamFiltered.length > 0 ? teamFiltered : baseCandidates;
+  const [selectedAssigneeId, setSelectedAssigneeId] = useState<string>(
+    isEmployee ? currentEmployeeId ?? "" : initialAssigneeId
+  );
 
   useEffect(() => {
+    if (isEmployee) {
+      setSelectedAssigneeId(currentEmployeeId ?? "");
+      return;
+    }
     if (!optionsList.some((e) => e.id === selectedAssigneeId)) {
       setSelectedAssigneeId(optionsList[0]?.id ?? "");
     }
-  }, [optionsList, selectedAssigneeId]);
+  }, [optionsList, selectedAssigneeId, isEmployee, currentEmployeeId]);
 
-  const isExecutiveOrAdmin = userRole === "executive" || userRole === "admin";
+  const modalTitle =
+    workType === "feature"
+      ? "Create Feature (Admin → Manager)"
+      : isEmployee
+        ? "Create My User Story"
+        : isAdmin
+          ? "Create User Story (Admin → Member)"
+          : "Create User Story (Manager → Team)";
 
   return (
-    <Modal
-      title={
-        userRole === "executive"
-          ? "Assign Task (Executive → All Teams)"
-          : userRole === "admin"
-            ? "Assign Task (Admin → Member)"
-            : "Assign Task to Employee (Manager → Employee)"
-      }
-      onClose={onClose}
-    >
+    <Modal title={modalTitle} onClose={onClose}>
       <form
         className="modal-form"
         onSubmit={(e) => {
           e.preventDefault();
           const fd = new FormData(e.currentTarget);
-          const assignee = optionsList.find((emp) => emp.id === selectedAssigneeId);
-          if (!assignee) return;
+          const resolvedAssigneeId = isEmployee
+            ? currentEmployeeId ?? ""
+            : selectedAssigneeId;
+          const assignee = isEmployee
+            ? { id: resolvedAssigneeId, name: userName }
+            : optionsList.find((emp) => emp.id === resolvedAssigneeId);
+          if (!assignee || !resolvedAssigneeId) return;
           const dueRaw = String(fd.get("dueDate") || "");
           const newTask: TaskItem = {
-            id: `t-${Date.now()}`,
+            id: `${workType === "feature" ? "f" : "us"}-${Date.now()}`,
+            type: workType,
+            sprintId: selectedSprintId || null,
+            parentFeatureId: workType === "story" ? selectedParentId || null : null,
             title: String(fd.get("title") || "").trim(),
             description: String(fd.get("description") || "").trim(),
             team: selectedTeam,
-            assigneeId: assignee.id,
+            assigneeId: resolvedAssigneeId,
             assignedBy: userName,
             priority: fd.get("priority") as TaskItem["priority"],
             status: "To Do",
@@ -133,61 +173,163 @@ export function AssignTaskModal({
         <div className="org-chain-pill">
           <span className="status-dot" />
           <span>
-            {userRole === "executive"
-              ? "Executive can view all teams and assign tasks to everyone"
-              : userRole === "admin"
-                ? "Admin assigns tasks to Executives, Managers, or Employees"
-                : "Manager delegates tasks to their Employees only"}
+            {workType === "feature"
+              ? "Feature = main project assigned by Admin to a verified Manager"
+              : isEmployee
+                ? "Create a User Story for yourself and map it to a Sprint or Feature"
+                : "User Story = task linked to a Feature and Sprint"}
           </span>
         </div>
+
+        {isAdmin && (
+          <div className="segmented" role="tablist" aria-label="Work item type">
+            <button
+              type="button"
+              className={workType === "feature" ? "active" : ""}
+              style={{ flex: 1 }}
+              onClick={() => setWorkType("feature")}
+            >
+              Feature (to Manager)
+            </button>
+            <button
+              type="button"
+              className={workType === "story" ? "active" : ""}
+              style={{ flex: 1 }}
+              onClick={() => setWorkType("story")}
+            >
+              User Story (Task)
+            </button>
+          </div>
+        )}
+
         <div className="form-grid-two">
           <label className="form-group">
-            <span>Team</span>
+            <span>Sprint Timeline</span>
             <select
               className="input-field"
-              value={selectedTeam}
-              onChange={(e) => setSelectedTeam(e.target.value)}
-              required
+              value={selectedSprintId}
+              onChange={(e) => setSelectedSprintId(e.target.value)}
             >
-              {visibleTeams.length === 0 && (
-                <option value={selectedTeam || "Unassigned"}>{selectedTeam || "Unassigned"}</option>
-              )}
-              {visibleTeams.map((t) => (
-                <option key={t.id} value={t.name}>
-                  {t.name}
+              <option value="">Backlog / Unscheduled</option>
+              {sprints.map((sp) => (
+                <option key={sp.id} value={sp.id}>
+                  {sp.name} ({sp.startDate} → {sp.endDate})
                 </option>
               ))}
             </select>
           </label>
-          <label className="form-group">
-            <span>
-              {isExecutiveOrAdmin ? "Assign To (Manager / Employee)" : "Assign To (Employee)"}
-            </span>
-            <select
-              className="input-field"
-              value={selectedAssigneeId}
-              onChange={(e) => setSelectedAssigneeId(e.target.value)}
-              required
-            >
-              {optionsList.map((emp) => (
-                <option key={emp.id} value={emp.id}>
-                  {emp.name} — {formatEmployeeRoleLabel(emp)}
-                </option>
-              ))}
-            </select>
-          </label>
+
+          {workType === "story" ? (
+            <label className="form-group">
+              <span>Parent Feature (Optional)</span>
+              <select
+                className="input-field"
+                value={selectedParentId}
+                onChange={(e) => {
+                  const nextParent = e.target.value;
+                  setSelectedParentId(nextParent);
+                  const feat = features.find((f) => f.id === nextParent);
+                  if (feat?.sprintId && !selectedSprintId) {
+                    setSelectedSprintId(feat.sprintId);
+                  }
+                }}
+              >
+                <option value="">No Parent Feature</option>
+                {features.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.title}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : (
+            <label className="form-group">
+              <span>Team</span>
+              <select
+                className="input-field"
+                value={selectedTeam}
+                onChange={(e) => setSelectedTeam(e.target.value)}
+                required
+              >
+                <option value="Unassigned">No Team (Unassigned)</option>
+                {visibleTeams.map((t) => (
+                  <option key={t.id} value={t.name}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
         </div>
+
+        <div className="form-grid-two">
+          {workType === "story" && (
+            <label className="form-group">
+              <span>Team</span>
+              <select
+                className="input-field"
+                value={selectedTeam}
+                onChange={(e) => setSelectedTeam(e.target.value)}
+                disabled={isEmployee}
+                required
+              >
+                {visibleTeams.length === 0 && (
+                  <option value={selectedTeam || "Unassigned"}>{selectedTeam || "Unassigned"}</option>
+                )}
+                {visibleTeams.map((t) => (
+                  <option key={t.id} value={t.name}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+
+          {!isEmployee && (
+            <label className="form-group">
+              <span>
+                {workType === "feature"
+                  ? "Assign Feature To (Manager)"
+                  : "Assign Story To"}
+              </span>
+              <select
+                className="input-field"
+                value={selectedAssigneeId}
+                onChange={(e) => setSelectedAssigneeId(e.target.value)}
+                required
+              >
+                {optionsList.length === 0 && (
+                  <option value="">
+                    {workType === "feature"
+                      ? "No verified Managers available"
+                      : "No assignable members available"}
+                  </option>
+                )}
+                {optionsList.map((emp) => (
+                  <option key={emp.id} value={emp.id}>
+                    {emp.name} — {formatEmployeeRoleLabel(emp)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </div>
+
         <label className="form-group">
-          <span>Task Title</span>
+          <span>{workType === "feature" ? "Feature Title" : "User Story Title"}</span>
           <input
             className="input-field"
             name="title"
-            placeholder="e.g. Calibrate ultrasonic sensors on Unit R-12"
+            placeholder={
+              workType === "feature"
+                ? "e.g. Autonomous Navigation v2"
+                : "e.g. Calibrate ultrasonic sensors on Unit R-12"
+            }
             required
           />
         </label>
         <label className="form-group">
-          <span>Instructions / Notes</span>
+          <span>Description / Acceptance Criteria</span>
           <textarea
             className="input-field"
             name="description"
@@ -219,8 +361,12 @@ export function AssignTaskModal({
           <button type="button" className="btn btn-secondary" onClick={onClose}>
             Cancel
           </button>
-          <button type="submit" className="btn btn-primary">
-            Assign Task
+          <button
+            type="submit"
+            className="btn btn-primary"
+            disabled={!isEmployee && optionsList.length === 0}
+          >
+            {workType === "feature" ? "Create Feature" : "Create User Story"}
           </button>
         </div>
       </form>
@@ -233,6 +379,9 @@ interface EditTaskModalProps {
   visibleTeams: TeamItem[];
   assignableEmployees: EmployeeItem[];
   employeeById: Map<string, EmployeeItem>;
+  sprints: SprintItem[];
+  features: TaskItem[];
+  isAdmin: boolean;
   onClose: () => void;
   onSave: (updated: TaskItem) => void;
 }
@@ -242,16 +391,20 @@ export function EditTaskModal({
   visibleTeams,
   assignableEmployees,
   employeeById,
+  sprints,
+  features,
+  isAdmin,
   onClose,
   onSave,
 }: EditTaskModalProps) {
+  const itemType = getTaskType(task);
   const assigneeOptions =
     !assignableEmployees.some((e) => e.id === task.assigneeId) && employeeById.get(task.assigneeId)
       ? [employeeById.get(task.assigneeId)!, ...assignableEmployees]
       : assignableEmployees;
 
   return (
-    <Modal title="Edit Team Task" onClose={onClose}>
+    <Modal title={itemType === "feature" ? "Edit Feature" : "Edit User Story"} onClose={onClose}>
       <form
         className="modal-form"
         onSubmit={(e) => {
@@ -260,6 +413,10 @@ export function EditTaskModal({
           const nextStatus = fd.get("status") as TaskItem["status"];
           const updated: TaskItem = {
             ...task,
+            type: itemType,
+            sprintId: String(fd.get("sprintId") || "") || null,
+            parentFeatureId:
+              itemType === "story" ? String(fd.get("parentFeatureId") || "") || null : null,
             team: fd.get("team") as DepartmentName,
             assigneeId: String(fd.get("assigneeId") || task.assigneeId),
             title: String(fd.get("title") || "").trim(),
@@ -275,21 +432,74 @@ export function EditTaskModal({
       >
         <div className="form-grid-two">
           <label className="form-group">
-            <span>Team</span>
-            <select className="input-field" name="team" defaultValue={task.team}>
-              {visibleTeams.length === 0 && (
-                <option value={task.team || "Unassigned"}>{task.team || "Unassigned"}</option>
-              )}
-              {visibleTeams.map((t) => (
-                <option key={t.id} value={t.name}>
-                  {t.name}
+            <span>Sprint Timeline</span>
+            <select className="input-field" name="sprintId" defaultValue={task.sprintId ?? ""}>
+              <option value="">Backlog / Unscheduled</option>
+              {sprints.map((sp) => (
+                <option key={sp.id} value={sp.id}>
+                  {sp.name} ({sp.startDate} → {sp.endDate})
                 </option>
               ))}
             </select>
           </label>
+          {itemType === "story" ? (
+            <label className="form-group">
+              <span>Parent Feature (Optional)</span>
+              <select
+                className="input-field"
+                name="parentFeatureId"
+                defaultValue={task.parentFeatureId ?? ""}
+              >
+                <option value="">No Parent Feature</option>
+                {features
+                  .filter((f) => f.id !== task.id)
+                  .map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.title}
+                    </option>
+                  ))}
+              </select>
+            </label>
+          ) : (
+            <label className="form-group">
+              <span>Team</span>
+              <select className="input-field" name="team" defaultValue={task.team} disabled={!isAdmin}>
+                {visibleTeams.length === 0 && (
+                  <option value={task.team || "Unassigned"}>{task.team || "Unassigned"}</option>
+                )}
+                {visibleTeams.map((t) => (
+                  <option key={t.id} value={t.name}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </div>
+        <div className="form-grid-two">
+          {itemType === "story" && (
+            <label className="form-group">
+              <span>Team</span>
+              <select className="input-field" name="team" defaultValue={task.team}>
+                {visibleTeams.length === 0 && (
+                  <option value={task.team || "Unassigned"}>{task.team || "Unassigned"}</option>
+                )}
+                {visibleTeams.map((t) => (
+                  <option key={t.id} value={t.name}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <label className="form-group">
             <span>Assignee</span>
-            <select className="input-field" name="assigneeId" defaultValue={task.assigneeId}>
+            <select
+              className="input-field"
+              name="assigneeId"
+              defaultValue={task.assigneeId}
+              disabled={itemType === "feature" && !isAdmin}
+            >
               {assigneeOptions.map((emp) => (
                 <option key={emp.id} value={emp.id}>
                   {emp.name} ({emp.department})
@@ -299,11 +509,11 @@ export function EditTaskModal({
           </label>
         </div>
         <label className="form-group">
-          <span>Task Title</span>
+          <span>Title</span>
           <input className="input-field" name="title" defaultValue={task.title} required />
         </label>
         <label className="form-group">
-          <span>Instructions / Notes</span>
+          <span>Description / Notes</span>
           <textarea className="input-field" name="description" rows={3} defaultValue={task.description} />
         </label>
         <div className="form-grid-two">
@@ -339,7 +549,106 @@ export function EditTaskModal({
             Cancel
           </button>
           <button type="submit" className="btn btn-primary">
-            Save Task
+            Save Changes
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+export function SprintModal({
+  sprint,
+  onClose,
+  onSave,
+}: {
+  sprint?: SprintItem | null;
+  onClose: () => void;
+  onSave: (payload: Omit<SprintItem, "id">) => void;
+}) {
+  const today = new Date().toISOString().slice(0, 10);
+  const twoWeeks = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000)
+    .toISOString()
+    .slice(0, 10);
+
+  return (
+    <Modal title={sprint ? `Edit ${sprint.name}` : "Create New Sprint"} onClose={onClose}>
+      <form
+        className="modal-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const fd = new FormData(e.currentTarget);
+          onSave({
+            name: String(fd.get("name") || "").trim(),
+            goal: String(fd.get("goal") || "").trim(),
+            startDate: String(fd.get("startDate") || today),
+            endDate: String(fd.get("endDate") || twoWeeks),
+            status: fd.get("status") as SprintItem["status"],
+          });
+        }}
+      >
+        <div className="form-grid-two">
+          <label className="form-group">
+            <span>Sprint Name</span>
+            <input
+              className="input-field"
+              name="name"
+              defaultValue={sprint?.name ?? ""}
+              placeholder="e.g. Sprint 1"
+              required
+            />
+          </label>
+          <label className="form-group">
+            <span>Status</span>
+            <select
+              className="input-field"
+              name="status"
+              defaultValue={sprint?.status ?? "Planned"}
+            >
+              <option value="Planned">Planned</option>
+              <option value="Active">Active</option>
+              <option value="Completed">Completed</option>
+            </select>
+          </label>
+        </div>
+        <div className="form-grid-two">
+          <label className="form-group">
+            <span>Start Date</span>
+            <input
+              className="input-field"
+              type="date"
+              name="startDate"
+              defaultValue={sprint?.startDate ?? today}
+              required
+            />
+          </label>
+          <label className="form-group">
+            <span>End Date</span>
+            <input
+              className="input-field"
+              type="date"
+              name="endDate"
+              defaultValue={sprint?.endDate ?? twoWeeks}
+              required
+            />
+          </label>
+        </div>
+        <label className="form-group">
+          <span>Sprint Goal / Milestone (Optional)</span>
+          <textarea
+            className="input-field"
+            name="goal"
+            rows={2}
+            defaultValue={sprint?.goal ?? ""}
+            placeholder="e.g. Complete sensor calibration feature and core user stories"
+          />
+        </label>
+        <div className="modal-footer">
+          <button type="button" className="btn btn-secondary" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="submit" className="btn btn-primary">
+            {sprint ? "Save Sprint" : "Create Sprint"}
           </button>
         </div>
       </form>
@@ -562,14 +871,13 @@ export function NewEmployeeModal({
             />
           </label>
           <label className="form-group">
-            <span>Initial Login Password</span>
+            <span>Initial Password (Optional for Google Auth)</span>
             <input
               className="input-field"
               type="password"
               name="password"
               minLength={8}
-              placeholder="Minimum 8 characters"
-              required
+              placeholder="Min 8 chars, or leave blank for Google"
             />
           </label>
         </div>
@@ -592,7 +900,6 @@ export function NewEmployeeModal({
             <select className="input-field" name="role" defaultValue="employee">
               <option value="employee">Employee Dashboard</option>
               <option value="manager">Manager Dashboard</option>
-              <option value="executive">Executive Dashboard</option>
               <option value="admin">Admin</option>
             </select>
           </label>
@@ -603,23 +910,23 @@ export function NewEmployeeModal({
               type="text"
               name="roleLabel"
               defaultValue="Employee"
-              placeholder="e.g. Executive, CEO, Manager, Employee"
+              placeholder="e.g. Manager, Team Lead, Employee"
               required
             />
           </label>
         </div>
         <div className="form-grid-two">
           <label className="form-group">
-            <span>Reports To (Zerobots / Executive / Manager)</span>
+            <span>Reports To (Admin / Manager)</span>
             <select className="input-field" name="reportsTo" defaultValue={employees[0]?.id ?? ""}>
               <ReportsToOptions employees={employees} />
             </select>
           </label>
           <label className="form-group">
             <span>Verification Status</span>
-            <select className="input-field" name="verificationStatus" defaultValue="pending">
-              <option value="pending">Pending Verification</option>
-              <option value="verified">Verified</option>
+            <select className="input-field" name="verificationStatus" defaultValue="verified">
+              <option value="verified">Verified (Active)</option>
+              <option value="suspended">Suspended</option>
             </select>
           </label>
         </div>
@@ -812,7 +1119,6 @@ export function EditEmployeeModal({
               >
                 <option value="employee">Employee Dashboard</option>
                 <option value="manager">Manager Dashboard</option>
-                <option value="executive">Executive Dashboard</option>
                 <option value="admin">Admin</option>
               </select>
             </label>
@@ -824,13 +1130,13 @@ export function EditEmployeeModal({
                 name="roleLabel"
                 defaultValue={permanentAdmin ? "Admin" : formatEmployeeRoleLabel(employee)}
                 disabled={permanentAdmin}
-                placeholder="e.g. Executive, CEO, Manager, Employee"
+                placeholder="e.g. Manager, Team Lead, Employee"
                 required
               />
             </label>
           </div>
           <label className="form-group">
-            <span>Reports To (Zerobots / Executive / Manager)</span>
+            <span>Reports To (Admin / Manager)</span>
             <select
               className="input-field"
               name="reportsTo"
@@ -980,9 +1286,8 @@ export function AssignOrgMemberModal({
               <select
                 className="input-field"
                 name="role"
-                defaultValue={chosen?.role === "admin" ? "executive" : chosen?.role ?? "executive"}
+                defaultValue={chosen?.role === "admin" ? "manager" : chosen?.role ?? "manager"}
               >
-                <option value="executive">Executive Dashboard</option>
                 <option value="manager">Manager Dashboard</option>
                 <option value="employee">Employee Dashboard</option>
               </select>
@@ -993,8 +1298,8 @@ export function AssignOrgMemberModal({
                 className="input-field"
                 type="text"
                 name="roleLabel"
-                defaultValue={chosen ? formatEmployeeRoleLabel(chosen) : "Executive"}
-                placeholder="e.g. Executive, CEO, Manager, Employee"
+                defaultValue={chosen ? formatEmployeeRoleLabel(chosen) : "Manager"}
+                placeholder="e.g. Manager, Team Lead, Employee"
                 required
               />
             </label>
@@ -1004,13 +1309,13 @@ export function AssignOrgMemberModal({
             <input
               className="input-field"
               name="title"
-              defaultValue={chosen?.title || "Executive"}
+              defaultValue={chosen?.title || "Manager"}
               required
             />
           </label>
           <div className="form-grid-two">
             <label className="form-group">
-              <span>Reports To (Zerobots / Executive / Manager)</span>
+              <span>Reports To (Admin / Manager)</span>
               <select
                 className="input-field"
                 name="reportsTo"
@@ -1216,6 +1521,162 @@ export function EditMyProfileModal({
             {saving ? "Saving..." : "Save Personal Details"}
           </button>
         </div>
+      </form>
+    </Modal>
+  );
+}
+
+export function LogUpdateModal({
+  userRole,
+  tasks,
+  initialTaskId = null,
+  initialRequestedStatus = null,
+  onClose,
+  onSubmit,
+}: {
+  userRole: EmployeeRole;
+  tasks: TaskItem[];
+  initialTaskId?: string | null;
+  initialRequestedStatus?: TaskItem["status"] | null;
+  onClose: () => void;
+  onSubmit: (payload: {
+    date: string;
+    taskId: string | null;
+    title: string;
+    workUpdate: string;
+    requestedStatus: TaskItem["status"] | null;
+  }) => void | Promise<void>;
+}) {
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const [selectedTaskId, setSelectedTaskId] = useState<string>(initialTaskId ?? "");
+  const linkedTask = tasks.find((t) => t.id === selectedTaskId) ?? null;
+  const [title, setTitle] = useState<string>(linkedTask?.title ?? "");
+  const [workUpdate, setWorkUpdate] = useState("");
+  const [requestedStatus, setRequestedStatus] = useState<string>(
+    initialRequestedStatus ?? ""
+  );
+  const [submitting, setSubmitting] = useState(false);
+
+  return (
+    <Modal
+      title={linkedTask ? "Post Comment & Status Update" : "Post Daily Work Update"}
+      onClose={onClose}
+    >
+      <form
+        className="modal-form"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (!workUpdate.trim()) return;
+          const finalTitle = title.trim() || linkedTask?.title || "Daily Work Update";
+          setSubmitting(true);
+          try {
+            await onSubmit({
+              date: new Date().toISOString().slice(0, 10),
+              taskId: selectedTaskId || null,
+              title: finalTitle,
+              workUpdate: workUpdate.trim(),
+              requestedStatus:
+                selectedTaskId && requestedStatus
+                  ? (requestedStatus as TaskItem["status"])
+                  : null,
+            });
+          } finally {
+            setSubmitting(false);
+          }
+        }}
+      >
+        <div className="org-chain-pill">
+          <span className="status-dot" />
+          <span>
+            {userRole === "employee"
+              ? "Manager approval is required before your requested status change is applied and points (0–10) are awarded."
+              : "Updates linked to a User Story or Feature go to upper hierarchy for approval & points (0–10)."}
+          </span>
+        </div>
+
+        <label className="form-group">
+          <span>Linked User Story / Feature</span>
+          <select
+            className="input-field"
+            value={selectedTaskId}
+            onChange={(e) => {
+              const nextId = e.target.value;
+              setSelectedTaskId(nextId);
+              const t = tasks.find((x) => x.id === nextId);
+              if (t) setTitle(t.title);
+              else setRequestedStatus("");
+            }}
+          >
+            <option value="">Standalone / Ad-hoc daily update</option>
+            {tasks.map((t) => (
+              <option key={t.id} value={t.id}>
+                [{getTaskType(t) === "feature" ? "Feature" : "Story"}] {t.title} ({t.status})
+              </option>
+            ))}
+          </select>
+        </label>
+
+        {linkedTask && (
+          <label className="form-group">
+            <span>Request Status Change (Applied on Manager Approval)</span>
+            <select
+              className="input-field"
+              value={requestedStatus}
+              onChange={(e) => setRequestedStatus(e.target.value)}
+            >
+              <option value="">
+                Keep current status ({linkedTask.status}) — comment only
+              </option>
+              {linkedTask.status !== "To Do" && (
+                <option value="To Do">Move to: To Do</option>
+              )}
+              {linkedTask.status !== "In Progress" && (
+                <option value="In Progress">Move to: In Progress</option>
+              )}
+              {linkedTask.status !== "Done" && (
+                <option value="Done">Move to: Done</option>
+              )}
+            </select>
+          </label>
+        )}
+
+        <label className="form-group">
+          <span>Update Title</span>
+          <input
+            className="input-field"
+            type="text"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder={linkedTask?.title ?? "e.g. Completed LiDAR mount calibration"}
+            required
+          />
+        </label>
+
+        <label className="form-group">
+          <span>Comment / Daily Work Update</span>
+          <textarea
+            className="input-field"
+            rows={3}
+            value={workUpdate}
+            onChange={(e) => setWorkUpdate(e.target.value)}
+            placeholder="Describe what you worked on, progress made, or blockers..."
+            required
+          />
+        </label>
+
+        <div className="modal-footer">
+          <button type="button" className="btn btn-secondary" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="submit" className="btn btn-primary" disabled={submitting}>
+            {submitting
+              ? "Submitting..."
+              : requestedStatus
+                ? "Submit for Manager Approval"
+                : "Post Update"}
+          </button>
+        </div>
+        <input type="hidden" value={todayIso} readOnly />
       </form>
     </Modal>
   );

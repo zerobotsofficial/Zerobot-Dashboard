@@ -7,14 +7,17 @@ import {
   ANNOUNCEMENTS,
   EMPLOYEES,
   INITIAL_DAILY_LOGS,
+  INITIAL_SPRINTS,
   INITIAL_TASKS,
   INITIAL_TEAMS,
   isPermanentAdminEmail,
+  normalizeEmployeeRole,
   PROJECTS,
   type AnnouncementItem,
   type DailyTaskLog,
   type EmployeeItem,
   type ProjectItem,
+  type SprintItem,
   type TaskItem,
   type TeamItem,
 } from "@/lib/dashboard-data";
@@ -36,6 +39,7 @@ export interface DashboardSnapshot {
   projects: ProjectItem[];
   announcements: AnnouncementItem[];
   employees: EmployeeItem[];
+  sprints: SprintItem[];
   tasks: TaskItem[];
   teams: TeamItem[];
   dailyLogs: DailyTaskLog[];
@@ -54,6 +58,7 @@ function getDefaultSnapshot(): DashboardSnapshot {
     projects: PROJECTS,
     announcements: ANNOUNCEMENTS,
     employees: EMPLOYEES,
+    sprints: INITIAL_SPRINTS,
     tasks: INITIAL_TASKS,
     teams: INITIAL_TEAMS,
     dailyLogs: INITIAL_DAILY_LOGS,
@@ -169,6 +174,7 @@ async function getSnapshotFirestore(): Promise<DashboardSnapshot> {
   const alreadyCleaned = Boolean(docs[keys.length]?.exists);
   if (!alreadyCleaned) {
     const cleaned = stripLegacyDemoFromSnapshot(result);
+    cleaned.employees = normalizeEmployeeRoles(cleaned.employees);
     const batch = db.batch();
     batch.set(col.doc("projects"), { value: cleaned.projects });
     batch.set(col.doc("announcements"), { value: cleaned.announcements });
@@ -180,23 +186,32 @@ async function getSnapshotFirestore(): Promise<DashboardSnapshot> {
     return cleaned;
   }
 
+  result.employees = normalizeEmployeeRoles(result.employees);
   return result;
 }
 
+function normalizeEmployeeRoles(employees: EmployeeItem[]): EmployeeItem[] {
+  return employees.map((emp) => {
+    if (isPermanentAdminEmail(emp.email)) {
+      return {
+        ...emp,
+        role: "admin",
+        roleLabel: "Admin",
+        verificationStatus: "verified",
+        reportsTo: null,
+        department: "Unassigned",
+        title: emp.title === "Founder & Admin" || !emp.title ? "Admin" : emp.title,
+      };
+    }
+    return {
+      ...emp,
+      role: normalizeEmployeeRole(emp.role),
+    };
+  });
+}
+
 function enforcePermanentAdmins(employees: EmployeeItem[]): EmployeeItem[] {
-  return employees.map((emp) =>
-    isPermanentAdminEmail(emp.email)
-      ? {
-          ...emp,
-          role: "admin",
-          roleLabel: "Admin",
-          verificationStatus: "verified",
-          reportsTo: null,
-          department: "Unassigned",
-          title: emp.title === "Founder & Admin" || !emp.title ? "Admin" : emp.title,
-        }
-      : emp
-  );
+  return normalizeEmployeeRoles(employees);
 }
 
 async function updateSnapshotFirestore(
@@ -303,6 +318,7 @@ export async function getDashboardSnapshot(): Promise<DashboardSnapshot> {
     projects: readSqliteKey(db, "projects", defaults.projects),
     announcements: readSqliteKey(db, "announcements", defaults.announcements),
     employees: readSqliteKey(db, "employees", defaults.employees),
+    sprints: readSqliteKey(db, "sprints", defaults.sprints),
     tasks: readSqliteKey(db, "tasks", defaults.tasks),
     teams: readSqliteKey(db, "teams", defaults.teams),
     dailyLogs: readSqliteKey(db, "dailyLogs", defaults.dailyLogs),
@@ -315,6 +331,7 @@ export async function getDashboardSnapshot(): Promise<DashboardSnapshot> {
     .get("_legacy_demo_cleaned_v2") as { value?: string } | undefined;
   if (!cleanedFlag?.value) {
     const cleaned = stripLegacyDemoFromSnapshot(snapshot);
+    cleaned.employees = normalizeEmployeeRoles(cleaned.employees);
     writeSqliteKey(db, "projects", cleaned.projects);
     writeSqliteKey(db, "announcements", cleaned.announcements);
     writeSqliteKey(db, "employees", cleaned.employees);
@@ -324,7 +341,75 @@ export async function getDashboardSnapshot(): Promise<DashboardSnapshot> {
     return cleaned;
   }
 
+  snapshot.employees = normalizeEmployeeRoles(snapshot.employees);
   return snapshot;
+}
+
+export type MutationOutcome<T = object> =
+  | { status: number; error: string }
+  | ({ status: number; error?: undefined } & T);
+
+/**
+ * Atomic read-modify-write helper to avoid lost updates under concurrent requests.
+ * Uses a Firestore transaction in production and synchronous SQLite execution locally.
+ */
+export async function mutateDashboardSnapshot<T>(
+  mutator: (current: DashboardSnapshot) => { patch?: Partial<DashboardSnapshot>; result: T }
+): Promise<{ snapshot: DashboardSnapshot; result: T }> {
+  if (shouldUseFirestore()) {
+    const db = getFirestoreDb();
+    await ensureFirestoreSeeded(db);
+    const col = db.collection("zerobots_dashboard");
+    const defaults = getDefaultSnapshot();
+    const keys = Object.keys(defaults) as Array<keyof DashboardSnapshot>;
+
+    const txResult = await db.runTransaction(async (tx) => {
+      const docs = await Promise.all(keys.map((k) => tx.get(col.doc(k))));
+      const current: DashboardSnapshot = { ...defaults };
+      keys.forEach((key, idx) => {
+        const data = docs[idx]?.data() as { value?: unknown } | undefined;
+        if (data && data.value !== undefined) {
+          (current as unknown as Record<string, unknown>)[key] = data.value;
+        }
+      });
+      current.employees = normalizeEmployeeRoles(current.employees);
+
+      const { patch, result } = mutator(current);
+      const nextSnapshot: DashboardSnapshot = { ...current };
+      if (patch) {
+        for (const [key, rawValue] of Object.entries(patch)) {
+          if (rawValue !== undefined) {
+            const value =
+              key === "employees"
+                ? enforcePermanentAdmins(rawValue as EmployeeItem[])
+                : rawValue;
+            tx.set(col.doc(key), { value });
+            (nextSnapshot as unknown as Record<string, unknown>)[key] = value;
+          }
+        }
+      }
+      return { snapshot: nextSnapshot, result };
+    });
+
+    return txResult;
+  }
+
+  const db = getSqliteDb();
+  const current = await getDashboardSnapshot();
+  const { patch, result } = mutator(current);
+  if (patch) {
+    for (const [key, rawValue] of Object.entries(patch)) {
+      if (rawValue !== undefined) {
+        const value =
+          key === "employees"
+            ? enforcePermanentAdmins(rawValue as EmployeeItem[])
+            : rawValue;
+        writeSqliteKey(db, key, value);
+      }
+    }
+  }
+  const snapshot = await getDashboardSnapshot();
+  return { snapshot, result };
 }
 
 export async function updateDashboardSnapshot(
@@ -442,6 +527,18 @@ export async function createUserAccount(record: UserAccountRecord): Promise<void
   db.prepare(
     "INSERT INTO accounts (email, name, password_hash, created_at) VALUES (?, ?, ?, ?)"
   ).run(normalized, record.name, record.passwordHash, record.createdAt);
+}
+
+export async function deleteUserAccount(email: string): Promise<void> {
+  const normalized = email.trim().toLowerCase();
+  if (shouldUseFirestore()) {
+    await getFirestoreDb().collection("zerobots_accounts").doc(normalized).delete();
+    await deleteTotpSecret(normalized);
+    return;
+  }
+  const db = getSqliteDb();
+  db.prepare("DELETE FROM accounts WHERE email = ?").run(normalized);
+  await deleteTotpSecret(normalized);
 }
 
 export async function countUserAccounts(): Promise<number> {

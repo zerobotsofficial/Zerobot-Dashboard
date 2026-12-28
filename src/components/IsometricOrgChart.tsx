@@ -82,9 +82,6 @@ function IsometricCharacter({
       />
       {/* Shirt V-neck & tie/badge */}
       <polygon points="-3.5,-45 3.5,-45 0,-32" fill="#f8fafc" />
-      {role === "executive" && (
-        <polygon points="-1.2,-42 1.2,-42 1.8,-31 0,-29 -1.8,-31" fill={accent} />
-      )}
       {role === "manager" && (
         <rect x="3" y="-36" width="8" height="10" rx="1.5" fill={accent} opacity="0.92" />
       )}
@@ -92,7 +89,7 @@ function IsometricCharacter({
       {/* Arms (pointing / holding folder) */}
       <path
         d={
-          role === "executive"
+          role === "manager"
             ? "M10 -43 L22 -49 L24 -45 L11 -38 Z"
             : "M10 -43 L14 -27 L10 -26 L7 -38 Z"
         }
@@ -259,7 +256,7 @@ export default function IsometricOrgChart({
   if (nodes.length === 0) {
     return (
       <div className="org-empty" style={{ marginTop: "12px", textAlign: "center" }}>
-        No organization members in the chart yet. Assign Executives, Managers, or Employees via
+        No organization members in the chart yet. Assign Managers or Employees via
         &ldquo;+ Assign People to Org&rdquo; or Admin Console.
       </div>
     );

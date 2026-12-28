@@ -20,9 +20,6 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
     <LoginClient
       allowedDomain={process.env.ALLOWED_EMAIL_DOMAIN || "zerobots.com"}
       hasGoogle={Boolean(process.env.AUTH_GOOGLE_ID && process.env.AUTH_GOOGLE_SECRET)}
-      hasMicrosoft={Boolean(
-        process.env.AUTH_MICROSOFT_ENTRA_ID_ID && process.env.AUTH_MICROSOFT_ENTRA_ID_SECRET
-      )}
       initialError={params.error}
     />
   );

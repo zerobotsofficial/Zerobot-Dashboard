@@ -8,7 +8,6 @@ export default function createNextConfig(phase: string): NextConfig {
     images: {
       remotePatterns: [
         { protocol: "https", hostname: "lh3.googleusercontent.com" },
-        { protocol: "https", hostname: "graph.microsoft.com" },
       ],
     },
   };

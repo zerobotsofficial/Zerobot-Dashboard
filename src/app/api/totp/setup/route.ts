@@ -9,6 +9,7 @@ import {
   getTotpSigningKey,
   signCookieValue,
   verifyCookieValue,
+  verifyTotpCode,
 } from "@/lib/totp";
 
 export const runtime = "nodejs";
@@ -72,6 +73,7 @@ export async function GET() {
   response.cookies.set("zb_totp_pending", signedPending, {
     httpOnly: true,
     sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
     path: "/",
     maxAge: 60 * 15,
   });
@@ -79,11 +81,33 @@ export async function GET() {
   return response;
 }
 
-export async function DELETE() {
+export async function DELETE(req: Request) {
   const session = await auth();
   const email = session?.user?.email?.toLowerCase();
   if (!email) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  const existingSecret = await getTotpSecret(email);
+  if (existingSecret) {
+    const body = (await req.json().catch(() => ({}))) as { code?: string };
+    const code = String(body.code ?? "").trim();
+    if (!code) {
+      return NextResponse.json(
+        {
+          error:
+            "Enter your current 6-digit authenticator code to re-link, or ask an Admin to reset 2FA.",
+        },
+        { status: 400 }
+      );
+    }
+    const valid = await verifyTotpCode(existingSecret, code, 1);
+    if (!valid) {
+      return NextResponse.json(
+        { error: "Current 6-digit authenticator code is invalid." },
+        { status: 403 }
+      );
+    }
   }
 
   await deleteTotpSecret(email);

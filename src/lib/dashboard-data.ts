@@ -32,7 +32,7 @@ export interface EmployeeItem {
   email: string;
   phone: string;
   title: string;
-  role: "employee" | "manager" | "executive" | "admin";
+  role: "employee" | "manager" | "admin";
   roleLabel?: string;
   gender?: "male" | "female";
   photoUrl?: string;
@@ -44,18 +44,21 @@ export interface EmployeeItem {
   reportsTo: string | null;
 }
 
+export function normalizeEmployeeRole(raw?: string | null): "employee" | "manager" | "admin" {
+  if (raw === "admin") return "admin";
+  if (raw === "manager" || raw === "executive") return "manager";
+  return "employee";
+}
+
 export function inferSystemRoleFromLabel(
   typedRole?: string | null
-): "employee" | "manager" | "executive" {
+): "employee" | "manager" {
   const val = (typedRole ?? "").trim().toLowerCase();
   if (
-    /\b(exec|executive|ceo|founder|co-founder|coo|cto|cfo|president|director|vp)\b/i.test(
+    /\b(exec|executive|ceo|founder|co-founder|coo|cto|cfo|president|director|vp|manager|lead|team lead|head|supervisor)\b/i.test(
       val
     )
   ) {
-    return "executive";
-  }
-  if (/\b(manager|lead|team lead|head|supervisor)\b/i.test(val)) {
     return "manager";
   }
   return "employee";
@@ -67,9 +70,26 @@ export function formatEmployeeRoleLabel(
   const custom = emp.roleLabel?.trim();
   if (custom) return custom;
   if (emp.role === "admin") return "Admin";
-  if (emp.role === "executive") return "Executive";
   if (emp.role === "manager") return "Manager";
   return "Employee";
+}
+
+export function isInReportingSubtree(
+  actorId: string,
+  targetId: string,
+  employees: EmployeeItem[]
+): boolean {
+  if (!actorId || !targetId || actorId === targetId) return false;
+  const byId = new Map(employees.map((e) => [e.id, e]));
+  const visited = new Set<string>();
+  let curr = byId.get(targetId);
+  while (curr?.reportsTo) {
+    if (visited.has(curr.id)) break;
+    visited.add(curr.id);
+    if (curr.reportsTo === actorId) return true;
+    curr = byId.get(curr.reportsTo);
+  }
+  return false;
 }
 
 export type DepartmentName = string;
@@ -86,6 +106,8 @@ export const INITIAL_TEAMS: TeamItem[] = [];
 export interface DailyTaskLog {
   id: string;
   date: string; // YYYY-MM-DD
+  taskId?: string | null; // linked Feature or User Story ID
+  requestedStatus?: TaskItem["status"] | null; // pending status change awaiting manager approval
   employeeId: string;
   employeeName: string;
   employeeCode: string;
@@ -103,8 +125,26 @@ export interface DailyTaskLog {
 
 export const INITIAL_DAILY_LOGS: DailyTaskLog[] = [];
 
+export type WorkItemType = "feature" | "story";
+
+export type SprintStatus = "Planned" | "Active" | "Completed";
+
+export interface SprintItem {
+  id: string;
+  name: string;
+  goal: string;
+  startDate: string; // YYYY-MM-DD
+  endDate: string; // YYYY-MM-DD
+  status: SprintStatus;
+}
+
+export const INITIAL_SPRINTS: SprintItem[] = [];
+
 export interface TaskItem {
   id: string;
+  type?: WorkItemType; // "feature" = main project assigned to manager by admin; "story" = user story task
+  sprintId?: string | null;
+  parentFeatureId?: string | null;
   title: string;
   description: string;
   team: DepartmentName;
@@ -114,6 +154,10 @@ export interface TaskItem {
   status: "To Do" | "In Progress" | "Done";
   dueDate: string;
   submittedDate?: string | null;
+}
+
+export function getTaskType(task: Pick<TaskItem, "type">): WorkItemType {
+  return task.type === "feature" ? "feature" : "story";
 }
 
 const MONTH_MAP: Record<string, number> = {

@@ -87,8 +87,25 @@ export default function AuthenticatorClient({
   };
 
   const handleResetSecret = async () => {
+    if (setup?.enrolled && code.length !== 6) {
+      setError(
+        "Enter your current 6-digit authenticator code above to re-link, or ask an Admin to reset 2FA."
+      );
+      return;
+    }
     setLoading(true);
-    await fetch("/api/totp/setup", { method: "DELETE" });
+    setError(null);
+    const res = await fetch("/api/totp/setup", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code }),
+    });
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    if (!res.ok) {
+      setError(data.error ?? "Could not re-link authenticator.");
+      setLoading(false);
+      return;
+    }
     setCode("");
     await loadSetup();
     setLoading(false);
